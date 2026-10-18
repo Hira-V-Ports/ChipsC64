@@ -1,0 +1,4 @@
+/obj/
+# The C64 ROMs and programs for testing: never committed.
+/roms/
+*.prg
