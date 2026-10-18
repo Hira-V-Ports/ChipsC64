@@ -255,6 +255,12 @@ typedef struct {
     m6526_timer_t tb;
     m6526_int_t intr;
     uint64_t pins;
+    // Hira-V: quiet ticks (m6526_tick)
+    uint32_t hirav_quiet;       // ticks to come that only count the running timers down
+    uint32_t hirav_owed;        // quiet ticks taken, not yet counted (_m6526_hirav_settle)
+    uint8_t hirav_run;          // the timers counting through them: bit 0 timer A, bit 1 timer B
+    uint64_t hirav_in;          // the input pins (PA, PB, FLAG) the quiet ticks were judged on
+    uint64_t hirav_out;         // ...and the output pins (PA, PB, IRQ) they give
 } m6526_t;
 
 // extract 8-bit data bus from 64-bit pins
@@ -336,6 +342,8 @@ void m6526_reset(m6526_t* c) {
     _m6526_init_timer(&c->tb);
     _m6526_init_interrupt(&c->intr);
     c->pins = 0;
+    c->hirav_quiet = 0;
+    c->hirav_owed = 0;
 }
 
 /*--- delay-pipeline macros ---*/
@@ -749,7 +757,85 @@ static void _m6526_write(m6526_t* c, uint8_t addr, uint8_t data) {
     }
 }
 
+/* Hira-V: QUIET TICKS. Most ticks of a CIA do one thing: a running timer
+   counts down. With nothing in the interrupt pipeline, no flag both set and
+   enabled, the mask settled, each timer either counting steadily (started, on
+   the clock, its count pipeline full: bits 0 and 1, nothing loading) with its
+   counter at 2 or more, or not counting at all (nothing in its count or load
+   pipeline), no underflow or reload in the tick just run, no register access,
+   and the same input pins as before -- a tick decrements the counting timers,
+   and nothing else changes: not the pipelines (they shift what they set back
+   into the same place), not the port pins, not the IRQ line. After each full
+   tick, _m6526_hirav_quiet says how many such ticks follow (to the tick before
+   a counter would reach 1), and m6526_tick takes them without running the
+   tick: it returns the pins the full tick gave and counts the tick owed.
+   _m6526_hirav_settle counts the timers down by what is owed before any full
+   tick. The same states and pins as ticking each tick. */
+#define _M6526_HIRAV_IN_PINS  (M6526_PA_PINS|M6526_PB_PINS|M6526_FLAG)
+#define _M6526_HIRAV_OUT_PINS (M6526_PA_PINS|M6526_PB_PINS|M6526_IRQ)
+
+static inline void _m6526_hirav_settle(m6526_t* c) {
+    if (c->hirav_owed) {
+        if (c->hirav_run & 1) {
+            c->ta.counter -= (uint16_t)c->hirav_owed;
+        }
+        if (c->hirav_run & 2) {
+            c->tb.counter -= (uint16_t)c->hirav_owed;
+        }
+        c->hirav_owed = 0;
+    }
+    c->hirav_quiet = 0;
+}
+
+/* A timer's part: 0 if it is in neither steady state; else the quiet ticks it
+   allows (counting: counter - 1, so the last one leaves the counter at 1;
+   not counting: no limit), and *run set if it counts. */
+static inline uint32_t _m6526_hirav_timer_quiet(const m6526_timer_t* t, bool counts, bool* run) {
+    if (t->t_out || t->t_load || M6526_FORCE_LOAD(t->cr)) {
+        return 0;
+    }
+    /* the oneshot pipeline as it stays: set every tick in oneshot mode, else empty */
+    const uint32_t oneshot = M6526_RUNMODE_ONESHOT(t->cr) ? (1u << M6526_PIP_TIMER_ONESHOT) : 0;
+    const uint32_t rest = t->pip & ~(0xFFu << M6526_PIP_TIMER_COUNT);
+    if (rest != oneshot) {
+        return 0;
+    }
+    const uint32_t count = (t->pip >> M6526_PIP_TIMER_COUNT) & 0xFF;
+    if (counts) {
+        if (count != 3 || t->counter < 2) {
+            return 0;
+        }
+        *run = true;
+        return t->counter - 1u;
+    }
+    return (count == 0) ? 0xFFFFu : 0;
+}
+
+static inline uint32_t _m6526_hirav_quiet(m6526_t* c) {
+    const m6526_int_t* i = &c->intr;
+    if (i->pip || i->ir_now || i->ir_block || (i->icr & i->imr1) || (i->imr != i->imr1)) {
+        return 0;
+    }
+    bool run_a = false, run_b = false;
+    const uint32_t qa = _m6526_hirav_timer_quiet(&c->ta,
+        M6526_TIMER_STARTED(c->ta.cr) && M6526_TA_INMODE_PHI2(c->ta.cr), &run_a);
+    /* timer B on timer A's underflows does not count while A is quiet */
+    const uint32_t qb = _m6526_hirav_timer_quiet(&c->tb,
+        M6526_TIMER_STARTED(c->tb.cr) && M6526_TB_INMODE_PHI2(c->tb.cr), &run_b);
+    c->hirav_run = (run_a ? 1 : 0) | (run_b ? 2 : 0);
+    return qa < qb ? qa : qb;
+}
+
 uint64_t m6526_tick(m6526_t* c, uint64_t pins) {
+    if (c->hirav_quiet && !(pins & M6526_CS) && !((pins ^ c->hirav_in) & _M6526_HIRAV_IN_PINS)) {
+        c->hirav_quiet--;
+        c->hirav_owed++;
+        pins = (pins & ~_M6526_HIRAV_OUT_PINS) | c->hirav_out;
+        c->pins = pins;
+        return pins;
+    }
+    _m6526_hirav_settle(c);
+    const uint64_t in = pins & _M6526_HIRAV_IN_PINS;
     pins = _m6526_tick(c, pins);
     if (pins & M6526_CS) {
         uint8_t addr = pins & M6526_RS;
@@ -763,6 +849,11 @@ uint64_t m6526_tick(m6526_t* c, uint64_t pins) {
         }
     }
     c->pins = pins;
+    /* Hira-V: the quiet ticks that follow, judged on the state as this tick
+       (and its register access) left it */
+    c->hirav_in = in;
+    c->hirav_out = pins & _M6526_HIRAV_OUT_PINS;
+    c->hirav_quiet = _m6526_hirav_quiet(c);
     return pins;
 }
 

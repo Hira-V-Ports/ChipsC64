@@ -238,6 +238,7 @@ typedef struct {
     float sample_accum_count;
     float sample_mag;
     float sample;
+    uint32_t hirav_pending;     // Hira-V: ticks not yet run (_m6581_catch_up)
     // debug inspection
     uint64_t pins;
 } m6581_t;
@@ -304,11 +305,32 @@ static const uint8_t _m6581_env_gen_dr_divisors[256] = {
 
 static float _m6581_cutoff_freq[2048];
 
+/* Hira-V: the envelope's rate counter is kept as its PLACE in the 15-bit LFSR's
+   sequence (0 for 0x7FFF, where it restarts), not as the LFSR's state: the
+   sequence is the same, but "ticks until it reaches the rate period" is then a
+   subtraction, which lets _m6581_catch_up run many ticks at once. This is each
+   rate period's place (_m6581_rate_count_period's states), found once by
+   walking the sequence: it covers all 32767 non-zero states. */
+#define _M6581_LFSR_PERIOD (32767)
+static uint16_t _m6581_rate_index[16];
+static void _m6581_init_rate_index(void) {
+    uint32_t lfsr = 0x7FFF;
+    for (uint32_t i = 0; i < _M6581_LFSR_PERIOD; i++) {
+        for (int r = 0; r < 16; r++) {
+            if (_m6581_rate_count_period[r] == lfsr) {
+                _m6581_rate_index[r] = (uint16_t) i;
+            }
+        }
+        const uint32_t feedback = ((lfsr >> 14) ^ (lfsr >> 13)) & 1;
+        lfsr = ((lfsr << 1) | feedback) & 0x7FFF;
+    }
+}
+
 static void _m6581_init_voice(m6581_voice_t* v) {
     memset(v, 0, sizeof(*v));
     v->noise_shift = 0x007FFFFC;
     v->env_state = M6581_ENV_FROZEN;
-    v->env_counter = 0x7FFF;
+    v->env_counter = 0;     // Hira-V: 0x7FFF's place in the sequence
 }
 
 static void _m6581_init_cutoff_table() {
@@ -343,6 +365,7 @@ void m6581_init(m6581_t* sid, const m6581_desc_t* desc) {
         _m6581_init_voice(&sid->voice[i]);
     }
     _m6581_init_cutoff_table();
+    _m6581_init_rate_index();
     _m6581_init_filter(&sid->filter, sid->sound_hz);
 }
 
@@ -358,6 +381,7 @@ void m6581_reset(m6581_t* sid) {
     sid->sample = 0.0f;
     sid->sample_accum = 0.0f;
     sid->sample_accum_count = 1.0f;
+    sid->hirav_pending = 0;
     sid->pins = 0;
 }
 
@@ -498,9 +522,29 @@ static inline uint16_t _m6581_noise(m6581_voice_t* v) {
            (M6581_BIT(s,2)<<4);
 }
 
-static inline void _m6581_voice_tick(m6581_t* sid, int voice_index) {
+// Hira-V: the waveform's output, as _m6581_voice_tick computed it every tick --
+// now only where a sample is taken (_m6581_tick), and for the OSC3 register.
+static inline uint32_t _m6581_wave(m6581_t* sid, int voice_index) {
     m6581_voice_t* v = &sid->voice[voice_index];
+    m6581_voice_t* v_sync = &sid->voice[(voice_index+2)%3];
+    switch ((v->ctrl>>4) & 0x0F) {
+        case 0: return v->wav_output;       // _m6581_wavnone's, kept every tick
+        case 1: return _m6581_triangle(v, v_sync);
+        case 2: return _m6581_sawtooth(v);
+        case 3: return _m6581_trisaw(v, v_sync);
+        case 4: return _m6581_pulse(v);
+        case 5: return _m6581_tripulse(v, v_sync);
+        case 6: return _m6581_sawpulse(v);
+        case 7: return _m6581_trisawpulse(v, v_sync);
+        case 8: return _m6581_noise(v);
+        default: return 0;
+    }
+}
 
+/* Hira-V: upstream's _m6581_voice_tick, in its parts: the oscillator (one
+   tick), the envelope's step (when its rate counter comes round), and the
+   envelope's rate counter -- one tick, or many (_m6581_env_run). */
+static inline void _m6581_osc_tick(m6581_voice_t* v) {
     /* waveform generator */
     if (0 == (v->ctrl & M6581_CTRL_TEST)) {
         /* frequency accumulator */
@@ -515,62 +559,87 @@ static inline void _m6581_voice_tick(m6581_t* sid, int voice_index) {
         /* sync state */
         v->sync = (v->wav_accum & 0x00800000) && !(prev_accum & 0x00800000);
     }
-    m6581_voice_t* v_sync = &sid->voice[(voice_index+2)%3];
-    uint32_t sm;
-    switch ((v->ctrl>>4) & 0x0F) {
-        case 0: sm = _m6581_wavnone(v); break;
-        case 1: sm = _m6581_triangle(v, v_sync); break;
-        case 2: sm = _m6581_sawtooth(v); break;
-        case 3: sm = _m6581_trisaw(v, v_sync); break;
-        case 4: sm = _m6581_pulse(v); break;
-        case 5: sm = _m6581_tripulse(v, v_sync); break;
-        case 6: sm = _m6581_sawpulse(v); break;
-        case 7: sm = _m6581_trisawpulse(v, v_sync); break;
-        case 8: sm = _m6581_noise(v); break;
-        default: sm = 0; break;
+    /* the waveform is computed where a sample is taken (_m6581_wave); only
+       "no waveform" is done here, every tick, since it shifts the accumulator
+       as it goes. */
+    if (0 == (v->ctrl & 0xF0)) {
+        v->wav_output = _m6581_wavnone(v);
     }
-    v->wav_output = sm;
+}
 
-    /* envelope generator */
-    uint32_t lfsr = v->env_counter;
-    if (lfsr != _m6581_rate_count_period[v->env_counter_compare & 0x0F]) {
-        const uint32_t feedback = ((lfsr >> 14) ^ (lfsr >> 13)) & 1;
-        lfsr = ((lfsr << 1) | feedback) & 0x7FFF;
-        v->env_counter = lfsr;
-    }
-    else {
-        v->env_counter = 0x7FFF;
-        if ((v->env_state == M6581_ENV_ATTACK) ||
-            (++v->env_exp_counter == _m6581_env_gen_dr_divisors[v->env_cur_level & 0xFF]))
-        {
-            v->env_exp_counter = 0;
-            switch (v->env_state) {
-                case M6581_ENV_ATTACK:
-                    if (((++v->env_cur_level) & 0xFF) == 0xFF) {
-                        v->env_state = M6581_ENV_DECAY;
-                        v->env_counter_compare = v->env_decay_sub;
-                    }
-                    break;
-                case M6581_ENV_DECAY:
-                    if (v->env_cur_level != v->env_sustain_level) {
-                        v->env_cur_level = (v->env_cur_level - 1) & 0xFF;
-                        if (0 == v->env_cur_level) {
-                            v->env_state = M6581_ENV_FROZEN;
-                        }
-                    }
-                    break;
-                case M6581_ENV_RELEASE:
+static inline void _m6581_env_step(m6581_voice_t* v) {
+    if ((v->env_state == M6581_ENV_ATTACK) ||
+        (++v->env_exp_counter == _m6581_env_gen_dr_divisors[v->env_cur_level & 0xFF]))
+    {
+        v->env_exp_counter = 0;
+        switch (v->env_state) {
+            case M6581_ENV_ATTACK:
+                if (((++v->env_cur_level) & 0xFF) == 0xFF) {
+                    v->env_state = M6581_ENV_DECAY;
+                    v->env_counter_compare = v->env_decay_sub;
+                }
+                break;
+            case M6581_ENV_DECAY:
+                if (v->env_cur_level != v->env_sustain_level) {
                     v->env_cur_level = (v->env_cur_level - 1) & 0xFF;
                     if (0 == v->env_cur_level) {
                         v->env_state = M6581_ENV_FROZEN;
                     }
-                    break;
-                case M6581_ENV_FROZEN:
-                    v->env_cur_level = 0;
-                    break;
-            }
+                }
+                break;
+            case M6581_ENV_RELEASE:
+                v->env_cur_level = (v->env_cur_level - 1) & 0xFF;
+                if (0 == v->env_cur_level) {
+                    v->env_state = M6581_ENV_FROZEN;
+                }
+                break;
+            case M6581_ENV_FROZEN:
+                v->env_cur_level = 0;
+                break;
         }
     }
+}
+
+/* n ticks of the envelope's rate counter (with the steps it makes on the way):
+   d ticks of counting reach the rate period, and the tick after that is the
+   step, which sets the counter back to the start. */
+static inline void _m6581_env_run(m6581_voice_t* v, uint32_t n) {
+    while (n) {
+        const uint32_t t = _m6581_rate_index[v->env_counter_compare & 0x0F];
+        const uint32_t i = v->env_counter;
+        const uint32_t d = (t >= i) ? (t - i) : (t + _M6581_LFSR_PERIOD - i);
+        if (n <= d) {
+            const uint32_t j = i + n;
+            v->env_counter = (j >= _M6581_LFSR_PERIOD) ? (j - _M6581_LFSR_PERIOD) : j;
+            return;
+        }
+        n -= d + 1;
+        v->env_counter = 0;
+        _m6581_env_step(v);
+    }
+}
+
+/* n ticks of an oscillator at once, for a voice with a waveform, when no
+   voice has sync on (a sync depends on the other voices' ticks in order): the
+   accumulator moves on by n * freq, and the noise LFSR is clocked once for
+   each time bit 19 rose on the way -- each time the accumulator passed an odd
+   multiple of 2^19, which floor((x + 2^19) / 2^20) counts (freq < 2^19, so no
+   tick passes two). n * freq stays far below 2^32: n is at most a sample's
+   ticks. */
+static inline void _m6581_osc_run(m6581_voice_t* v, uint32_t n) {
+    if (v->ctrl & M6581_CTRL_TEST) {
+        return;
+    }
+    const uint32_t a = v->wav_accum;
+    const uint32_t sum = a + n * v->freq;
+    uint32_t edges = ((sum + 0x00080000) >> 20) - ((a + 0x00080000) >> 20);
+    while (edges--) {
+        uint32_t s = v->noise_shift;
+        uint32_t new_bit = ((s>>22)^(s>>17)) & 1;
+        v->noise_shift = ((s<<1)|new_bit) & 0x007FFFFF;
+    }
+    v->wav_accum = sum & 0x00FFFFFF;
+    v->sync = false;
 }
 
 static inline void _m6581_voice_sync(m6581_t* sid, int voice_index) {
@@ -621,15 +690,26 @@ static void _m6581_set_modevol(m6581_t* sid, uint8_t data) {
     sid->voice[2].muted = 0 != (sid->filter.mode & M6581_FILTER_3OFF);
 }
 
-static inline int _m6581_filter_output(m6581_filter_t* f, int vi) {
-    int w0_dt = f->w0 / (1<<6);
+// Hira-V: run once a sample, as two steps -- each standing for half a sample,
+// sample_period/32 ticks (10.25 at 48 kHz) -- where upstream ran one step every
+// tick. The step's coefficient is the per-tick one times the ticks it stands
+// for, so the cutoff stays where it was (at 96 kHz, 2*pi*fc/96000: 0.74 at the
+// 6581's highest cutoff, about 11.3 kHz). And the band-pass is updated from the
+// high-pass just computed (Chamberlin's order), where upstream used the one
+// from the step before: at a step this long upstream's order rings up and
+// diverges at high cutoffs with resonance, while this one, with two steps, is
+// stable everywhere and within about 8% of the every-tick filter's level at
+// every cutoff and resonance. 64-bit products: the step's coefficient is up to
+// 10 times upstream's.
+static inline int _m6581_filter_output(m6581_filter_t* f, int vi, int sample_period) {
+    const int64_t w0_dt = (int64_t)(f->w0 / (1<<6)) * sample_period / (2 * M6581_FIXEDPOINT_SCALE);
     vi = vi / (1<<7);
 
-    int d_vlp = (w0_dt * f->v_bp) / (1<<14);
-    f->v_lp -= d_vlp;
-    int d_vbp = (w0_dt * f->v_hp) / (1<<14);
-    f->v_bp -= d_vbp;
-    f->v_hp = ((f->v_bp * f->resonance_coeff_div_1024) / (1<<10)) - f->v_lp - vi;
+    for (int step = 0; step < 2; step++) {
+        f->v_lp -= (int)((w0_dt * f->v_bp) / (1<<14));
+        f->v_hp = ((f->v_bp * f->resonance_coeff_div_1024) / (1<<10)) - f->v_lp - vi;
+        f->v_bp -= (int)((w0_dt * f->v_hp) / (1<<14));
+    }
 
     int vf = 0;
     if (f->mode & M6581_FILTER_LP) {
@@ -645,28 +725,95 @@ static inline int _m6581_filter_output(m6581_filter_t* f, int vi) {
 }
 
 /* tick the sound generation, return true when new sample ready */
-static uint64_t _m6581_tick(m6581_t* sid, uint64_t pins) {
+/* Hira-V: the ticks not yet run, run. The SID's state shows only at a register
+   access and where a sample is taken, so _m6581_tick only counts ticks and
+   this runs them there -- every sample's 20 or 21 at most -- many at a time:
+   the bus value's decay and each envelope by arithmetic (_m6581_env_run), and
+   each oscillator too (_m6581_osc_run), except a voice with no waveform (its
+   output shifts the accumulator every tick) and, for all three, when any voice
+   has sync on: then tick by tick, in upstream's order. The same states as
+   ticking each tick. */
+static void _m6581_catch_up(m6581_t* sid) {
+    uint32_t n = sid->hirav_pending;
+    if (n == 0) {
+        return;
+    }
+    sid->hirav_pending = 0;
     /* decay the last written register value */
     if (sid->bus_decay > 0) {
-        if (--sid->bus_decay == 0) {
+        if (sid->bus_decay <= n) {
+            sid->bus_decay = 0;
             sid->bus_value = 0;
         }
+        else {
+            sid->bus_decay -= n;
+        }
     }
+    /* the envelopes: nothing in them depends on the oscillators */
+#ifdef HIRAV_SID_TICK_BY_TICK   /* the check: one tick at a time, as upstream ran */
+    for (uint32_t t = 0; t < n; t++) {
+        for (int i = 0; i < 3; i++) {
+            _m6581_env_run(&sid->voice[i], 1);
+        }
+    }
+    if (1) {
+#else
+    for (int i = 0; i < 3; i++) {
+        _m6581_env_run(&sid->voice[i], n);
+    }
+    /* the oscillators */
+    if ((sid->voice[0].ctrl | sid->voice[1].ctrl | sid->voice[2].ctrl) & M6581_CTRL_SYNC) {
+#endif
+        for (uint32_t t = 0; t < n; t++) {
+            for (int i = 0; i < 3; i++) {
+                _m6581_osc_tick(&sid->voice[i]);
+            }
+            for (int i = 0; i < 3; i++) {
+                _m6581_voice_sync(sid, i);
+            }
+        }
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        m6581_voice_t* v = &sid->voice[i];
+        if (v->ctrl & 0xF0) {
+            _m6581_osc_run(v, n);
+        }
+        else if (v->wav_accum | v->freq) {
+            for (uint32_t t = 0; t < n; t++) {
+                _m6581_osc_tick(v);
+            }
+        }
+        else {
+            v->wav_output = 0;       /* a silent voice: _m6581_wavnone's 0, every tick */
+        }
+    }
+}
 
-    /* tick wave and envelope generators */
-    for (int i = 0; i < 3; i++) {
-        _m6581_voice_tick(sid, i);
+/* tick the sound generation, return true when new sample ready */
+static uint64_t _m6581_tick(m6581_t* sid, uint64_t pins) {
+    /* Hira-V: counted here, run by _m6581_catch_up */
+    sid->hirav_pending++;
+
+    /* new sample? */
+    sid->sample_counter -= M6581_FIXEDPOINT_SCALE;
+    if (sid->sample_counter > 0) {
+        pins &= ~M6581_SAMPLE;
+        return pins;
     }
-    /* handle voice synchronization */
-    for (int i = 0; i < 3; i++) {
-        _m6581_voice_sync(sid, i);
-    }
-    /* filter */
+    sid->sample_counter += sid->sample_period;
+    _m6581_catch_up(sid);
+
+    /* Hira-V: the waveforms, the mix and the filter once a sample, here, where
+       upstream ran them every tick and averaged the ticks' outputs (in float)
+       into each sample. The sample is now the voices as they are at its tick:
+       a point, not a 20-tick average -- which was a weak low-pass anyway, and
+       the DAC's own filtering and the mixer follow. */
     int sum_filtered_outp = 0;
     int sum_outp = 0;
     for (int i = 0; i < 3; i++) {
         m6581_voice_t* v = &sid->voice[i];
-        int wav_out = (int) v->wav_output;
+        int wav_out = (int) _m6581_wave(sid, i);
         int env_out = (int) v->env_cur_level;
         if (sid->filter.voices & (1<<i)) {
             sum_filtered_outp += (wav_out - M6581_DCWAVE) * env_out + M6581_DCVOICE;
@@ -680,24 +827,10 @@ static uint64_t _m6581_tick(m6581_t* sid, uint64_t pins) {
             }
         }
     }
-    int accu = (sum_outp + _m6581_filter_output(&sid->filter, sum_filtered_outp) + M6581_DCMIXER) * sid->filter.volume;
+    int accu = (sum_outp + _m6581_filter_output(&sid->filter, sum_filtered_outp, sid->sample_period) + M6581_DCMIXER) * sid->filter.volume;
     int sample = accu / (1<<12);
-    sid->sample_accum += (sample / 16384.0f);
-    sid->sample_accum_count += 1.0f;
-
-    /* new sample? */
-    sid->sample_counter -= M6581_FIXEDPOINT_SCALE;
-    if (sid->sample_counter <= 0) {
-        sid->sample_counter += sid->sample_period;
-        float s = sid->sample_accum / sid->sample_accum_count;
-        sid->sample = sid->sample_mag * s;
-        sid->sample_accum = 0.0f;
-        sid->sample_accum_count = 0.0f;
-        pins |= M6581_SAMPLE;
-    }
-    else {
-        pins &= ~M6581_SAMPLE;
-    }
+    sid->sample = sid->sample_mag * (sample / 16384.0f);
+    pins |= M6581_SAMPLE;
     return pins;
 }
 
@@ -715,7 +848,7 @@ static uint64_t _m6581_read(m6581_t* sid, uint64_t pins) {
         case M6581_OSC3RAND:
             /* FIXME */
             sid->bus_value = 0;
-            data = sid->voice[2].wav_output >> 4;
+            data = _m6581_wave(sid, 2) >> 4;     // Hira-V: computed when read
             break;
         case M6581_ENV3:
             sid->bus_value = 0;
@@ -823,6 +956,7 @@ uint64_t m6581_tick(m6581_t* sid, uint64_t pins) {
 
     /* register read/write */
     if (pins & M6581_CS) {
+        _m6581_catch_up(sid);       /* Hira-V: the state as of this tick */
         if (pins & M6581_RW) {
             pins = _m6581_read(sid, pins);
         }

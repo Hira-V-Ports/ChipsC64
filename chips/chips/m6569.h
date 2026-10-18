@@ -1067,6 +1067,129 @@ static inline uint8_t _m6569_color_multiplex(uint16_t bmc, uint16_t sc, uint8_t 
 }
 
 // decode the next 8 pixels
+/* Hira-V: a tick's 8 pixels from the graphics unit, with no sprite on -- in
+   one step. Upstream clocks the unit a pixel at a time (_m6569_gunit_tick)
+   and decodes each pixel (_m6569_gunit_decode_mode*) through vic->gunit; and
+   as each pixel is stored through a uint8_t pointer, which may alias the
+   unit's state, the compiler has to read that state back after every pixel.
+
+   The counter only ever holds xscroll's 0..7 (_m6569_gunit_reset), so in a
+   tick's 8 pixels the character load (count 0) comes exactly once, at pixel
+   c0 = count. With S0 the shifter on entry:
+
+     - the loaded byte is L = (S0 << c0) | g_data, and c_data the new one from
+       pixel c0 on;
+     - pixel j shows the shifter's bit 7: S0's bit 7-j before the load, L's
+       bit 7-(j-c0) from it -- so the 8 pixels, pixel 0 in bit 7, are one byte,
+       (S0's top c0 bits) | (L >> c0);
+     - on exit count is c0 again, the shifter L << (8-c0), the output L <<
+       (7-c0) (pixel 7's), and outp2 the output of the last pixel whose count
+       was odd: pixel 7's if c0 is odd, else pixel 6's, L << (6-c0).
+
+   So the one-bit-per-pixel modes (standard text, standard bitmap, extended
+   background) and the border are made in one step: the byte above, each
+   nibble expanded to four byte masks (_m6569_hirav_expand), selecting
+   between foreground and background words whose bytes change from the old
+   character's colours to the new one's at byte c0. The multicolour modes, where
+   a pixel's meaning depends on its character's own bits, are made by the unit
+   clocked a pixel at a time, in locals. Both are the same pixels and the same
+   state as upstream's loop, pixel for pixel. */
+static const uint32_t _m6569_hirav_expand[16] = {   // bit 3 -> byte 0 (pixel order)
+    0x00000000, 0xFF000000, 0x00FF0000, 0xFFFF0000, 0x0000FF00, 0xFF00FF00, 0x00FFFF00, 0xFFFFFF00,
+    0x000000FF, 0xFF0000FF, 0x00FF00FF, 0xFFFF00FF, 0x0000FFFF, 0xFF00FFFF, 0x00FFFFFF, 0xFFFFFFFF,
+};
+#define _M6569_HIRAV_GUNIT_STEP() { \
+        if (count == 0) { count = 7; shift |= g_data; c_data = load; } else { count--; } \
+        outp = shift; \
+        if (count & 1) { outp2 = shift; } \
+        shift = (uint8_t)(shift << 1); \
+    }
+static inline void _m6569_hirav_pixels8(m6569_t* vic, uint8_t g_data, uint8_t* dst, bool brd, uint8_t brd_color) {
+    m6569_graphics_unit_t* g = &vic->gunit;
+    const uint32_t c0 = g->count;
+    const uint8_t s0 = g->shift;
+    const uint16_t c_old = g->c_data;
+    const uint16_t load = g->enabled ? vic->vm.line[vic->vm.vmli] : 0;
+    const uint8_t mode = g->mode;
+    uint32_t w0, w1;
+    if (brd || mode == 0 || mode == 2 || mode == 4 || mode > 4) {
+        const uint8_t l = (uint8_t)((uint8_t)(s0 << c0) | g_data);
+        g->shift = (uint8_t)(l << (8 - c0));
+        g->outp = (uint8_t)(l << (7 - c0));
+        g->outp2 = (c0 & 1) ? g->outp : (uint8_t)(l << (6 - c0));
+        g->c_data = load;
+        if (brd) {
+            w0 = w1 = brd_color * 0x01010101u;
+        }
+        else if (mode > 4) {   // illegal modes: black
+            w0 = w1 = 0;
+        }
+        else {
+            const uint32_t on = ((s0 & (0xFF00u >> c0)) | (l >> c0)) & 0xFF;
+            uint32_t fg_old, fg_new, bg_old, bg_new;
+            if (mode == 2) {          // standard bitmap: both colours from c_data
+                fg_old = (c_old >> 4) & 0xF; fg_new = (load >> 4) & 0xF;
+                bg_old = c_old & 0xF;        bg_new = load & 0xF;
+            }
+            else {                    // text: c_data's colour on background 0, or (mode 4) the one c_data picks
+                fg_old = (c_old >> 8) & 0xF; fg_new = (load >> 8) & 0xF;
+                bg_old = bg_new = (uint8_t)g->bg[0];
+                if (mode == 4) {
+                    bg_old = (uint8_t)g->bg[(c_old >> 6) & 3];
+                    bg_new = (uint8_t)g->bg[(load >> 6) & 3];
+                }
+            }
+            const uint64_t pos = ~0ull << (8 * c0);          // the bytes from the load on
+            const uint32_t p0 = (uint32_t)pos, p1 = (uint32_t)(pos >> 32);
+            const uint32_t fo = fg_old * 0x01010101u, fn = fg_new * 0x01010101u;
+            const uint32_t bo = bg_old * 0x01010101u, bn = bg_new * 0x01010101u;
+            const uint32_t f0 = (fo & ~p0) | (fn & p0), f1 = (fo & ~p1) | (fn & p1);
+            const uint32_t b0 = (bo & ~p0) | (bn & p0), b1 = (bo & ~p1) | (bn & p1);
+            const uint32_t m0 = _m6569_hirav_expand[on >> 4], m1 = _m6569_hirav_expand[on & 0xF];
+            w0 = (f0 & m0) | (b0 & ~m0);
+            w1 = (f1 & m1) | (b1 & ~m1);
+        }
+    }
+    else {
+        // the multicolour modes: the unit clocked a pixel at a time, in locals
+        uint32_t count = c0;
+        uint8_t shift = s0, outp = g->outp, outp2 = g->outp2;
+        uint16_t c_data = c_old;
+        const uint8_t bg0 = (uint8_t)g->bg[0], bg1 = (uint8_t)g->bg[1], bg2 = (uint8_t)g->bg[2];
+        uint8_t px[8];
+        if (mode == 1) {          // multicolour text
+            for (uint32_t j = 0; j < 8; j++) {
+                _M6569_HIRAV_GUNIT_STEP();
+                const uint8_t fg = (c_data >> 8) & 0x7;
+                if (c_data & (1<<11)) {
+                    const uint32_t bits = (outp2 >> 6) & 3;
+                    px[j] = (bits == 3) ? fg : (bits == 2) ? bg2 : (bits == 1) ? bg1 : bg0;
+                }
+                else {
+                    px[j] = (outp & 0x80) ? fg : bg0;
+                }
+            }
+        }
+        else {                    // multicolour bitmap
+            for (uint32_t j = 0; j < 8; j++) {
+                _M6569_HIRAV_GUNIT_STEP();
+                switch ((outp2 >> 6) & 3) {
+                    case 0: px[j] = bg0; break;
+                    case 1: px[j] = (c_data >> 4) & 0xF; break;
+                    case 2: px[j] = c_data & 0xF; break;
+                    default: px[j] = (c_data >> 8) & 0xF; break;
+                }
+            }
+        }
+        g->shift = shift; g->outp = outp; g->outp2 = outp2; g->c_data = c_data;
+        memcpy(&w0, px, 4);
+        memcpy(&w1, px + 4, 4);
+    }
+    memcpy(dst, &w0, 4);
+    memcpy(dst + 4, &w1, 4);
+}
+#undef _M6569_HIRAV_GUNIT_STEP
+
 static inline void _m6569_decode_pixels(m6569_t* vic, uint8_t g_data, uint8_t* dst) {
     const uint8_t hpos = vic->rs.h_count;
     m6569_sprite_unit_t* su = &vic->sunit;
@@ -1109,6 +1232,19 @@ static inline void _m6569_decode_pixels(m6569_t* vic, uint8_t g_data, uint8_t* d
     const uint8_t mdp = vic->reg.mdp;
     const uint8_t mode = vic->gunit.mode;
     uint16_t bmc = 0;
+
+    /* Hira-V: no sprite displayed in this tick (most of them, even in a game:
+       a sprite is on only the lines it covers). The sprite units then give no
+       colour (_m6569_sunit_decode returns 0 and changes nothing), so there is
+       no collision and the multiplexer passes the graphics colour through: a
+       pixel is the graphics unit's colour, or the border's. The 8 pixels are
+       then made in one step, _m6569_hirav_pixels8: the same pixels and the
+       same state as the loop below. */
+    if (su->disp_enabled == 0) {
+        _m6569_hirav_pixels8(vic, g_data, dst, brd, brd_color);
+        return;
+    }
+
     for (size_t i = 0; i < 8; i++) {
         // lower 8 bit sprite color, top 8 bit 'coverage mask'
         uint16_t sc = _m6569_sunit_decode(vic, hpos);

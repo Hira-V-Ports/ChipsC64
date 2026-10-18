@@ -59,9 +59,10 @@
 // between two frames is held long enough for the machine to see it (chips's
 // keyboard keeps a key down a frame at least).
 //
-// On closing it prints what it measured: display frames, pictures, pictures
-// the window manager was not ready for (dropped), audio underruns, and the time
-// a frame's emulation takes.
+// Every 10 s it says what a display frame's emulation took, against the 16667
+// us a display frame has; on closing, what it measured: display frames,
+// pictures, pictures the window manager was not ready for (dropped), audio
+// underruns, and the emulation's time.
 #include "libu.hpp"
 #include "ucfg.hpp"
 #include "hirav/core.h"
@@ -130,6 +131,9 @@ u32  g_boot = 0;                           // display frames since power-on, unt
 u32 g_frames = 0, g_pictures = 0, g_drops = 0, g_extra = 0, g_skipped = 0, g_late = 0;
 u64 g_emu_us = 0;
 u32 g_emu_max = 0;
+constexpr u32 kReportFrames = 600;        // the periodic line: every 10 s
+u64 g_span_us = 0;                         // ...the emulation's time since the last one
+u32 g_span_late = 0;
 
 // ---------------------------------------------------------------------------
 //  The picture
@@ -242,7 +246,13 @@ void run_frame() {
     ++g_frames;
     const u32 e = us_between(t0, clock());
     g_emu_us += e;
+    g_span_us += e;
     if (e > g_emu_max) g_emu_max = e;
+    if (g_frames % kReportFrames == 0) {
+        Line().s("c64: ").d(g_frames).s(" frames: emulation ").d(u32(g_span_us / kReportFrames))
+              .s(" us a frame of 16667, ").d(g_late - g_span_late).s(" display frames missed").out();
+        g_span_us = 0; g_span_late = g_late;
+    }
 }
 
 // ---------------------------------------------------------------------------

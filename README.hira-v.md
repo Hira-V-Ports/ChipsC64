@@ -9,11 +9,12 @@ C64 GAME.prg               the program loaded once BASIC is up, and RUN if it is
 launch C64 GAME.prg
 ```
 
-**Status: it works, but too slowly.** It boots, loads and runs programs, and
-draws and plays correctly. But it needs more instructions than an 800 MHz A25
-has: about 880 RV32 instructions per C64 clock tick, about 14.5 million per
-display frame against a budget of 13.3 million. In the emulator it runs at
-about 76% of real time, and the audio has gaps. See [Speed](#speed).
+**Status: real time in the emulator, with a margin.** It boots, loads and
+runs programs, and draws and plays correctly. A display frame's emulation
+takes 9.7 to 11.5 ms of the 16.7 ms it has (58% to 69% of the A25's
+instructions at 800 MHz), with no display frame missed and no audio gap. The
+board has caches and memory latency the emulator doesn't model, so its margin
+is still to be measured. See [Speed](#speed).
 
 ## Where it came from
 
@@ -37,6 +38,85 @@ Each one is marked `Hira-V:` in the source.
    `.bss`. A dynamic program's `.bss` is part of its image (`user/dyn.ld`), so
    `c64.bin` was 944 KB, almost all of it zeros. Without the function it is
    142 KB. The app doesn't use snapshots.
+2. **`chips/m6581.h`, the SID: output once per sample.** Upstream computed the
+   waveforms, the mix and the filter every tick and averaged the ticks into
+   each sample, in float. Now they're computed once per sample, as a point
+   sample. The filter, which ran a step per tick, runs two steps per sample
+   with the coefficient scaled to the ticks each step stands for, so the
+   cutoff is unchanged. It also updates the band-pass from the freshly
+   computed high-pass (Chamberlin's order): with steps this long, upstream's
+   order rang up and diverged at high cutoffs with resonance. Against
+   upstream on the host: a plain tone within 72 of 7,613; a filtered sawtooth
+   within 1 dB at every harmonic; a cutoff sweep through noise at the same
+   level and peak.
+3. **`chips/m6581.h`, the SID: ticks run in batches.** The SID's state shows
+   only at a register access and at a sample, so `_m6581_tick` just counts
+   ticks, and `_m6581_catch_up` runs them there (20 or 21 at most):
+   - each oscillator jumps `n × freq`, and its noise LFSR is clocked once for
+     each rising edge of bit 19, counted in closed form;
+   - each envelope's rate counter is kept as its place in the 15-bit LFSR's
+     sequence rather than as the LFSR's state, so "ticks until the rate
+     period" is a subtraction;
+   - a voice with no waveform (its output shifts the accumulator every tick),
+     and all three voices when any has sync on, go tick by tick in upstream's
+     order.
+
+   The result is bit-identical to ticking one tick at a time. Build with
+   `-DHIRAV_SID_TICK_BY_TICK` for that check. The index and the LFSR were
+   also checked against each other over 3 million ticks of random rate
+   changes.
+4. **`chips/m6569.h`, the VIC: a tick's 8 pixels in one step when no sprite
+   is on** (`_m6569_hirav_pixels8`). The sprite units then give no colour,
+   there's no collision, and the multiplexer passes the graphics colour
+   through, so a pixel is the graphics unit's colour or the border's. The
+   graphics unit's counter only holds `xscroll` (0–7), so the character load
+   comes exactly once per tick, at pixel `count`. That gives a closed form for
+   the border and the one-bit-per-pixel modes (standard text, standard bitmap,
+   extended background colour):
+   - the 8 pixels' on/off bits are one byte: the shifter's leftover top bits,
+     then the loaded byte shifted down by `count`;
+   - a 16-entry table expands each nibble into byte masks that select between
+     foreground and background words, whose colours change from the old
+     character's to the new one's at byte `count`;
+   - the exit state is a few shifts of the loaded byte.
+
+   The two multicolour modes are clocked a pixel at a time, but in locals,
+   with the pixels stored once. Upstream's per-pixel stores through a
+   `uint8_t*` made the compiler reload the unit's state after every pixel.
+   Checked exhaustively against upstream's per-pixel tick and decode (every
+   mode, counter, shifter value and data byte, in and out of the border: 4.46
+   million cases, pixels and state identical). Every picture is identical on
+   the host too, across all five modes, several scroll values and two sprites
+   drawing.
+
+5. **`chips/m6526.h`, the CIAs: quiet ticks.** Most of a CIA's ticks do one
+   thing: its running timers count down. That's the case when:
+   - nothing is in the interrupt pipeline, no flag is both set and enabled,
+     and the mask has settled;
+   - each timer is either counting steadily (started, clocked, its count
+     pipeline holding exactly bits 0 and 1, nothing loading) with its counter
+     at 2 or more, or not counting at all;
+   - the tick just run had no underflow or reload;
+   - there's no register access and the input pins are unchanged.
+
+   Then a tick decrements the counting timers and changes nothing else: not
+   the pipelines, the port pins or the IRQ line. After each full tick,
+   `_m6526_hirav_quiet` works out how many such ticks follow (up to the tick
+   before a counter would reach 1). For those, `m6526_tick` returns the
+   cached output pins and counts the tick as owed. `_m6526_hirav_settle`
+   counts the timers down by what's owed before the next full tick.
+
+   Checked on the host against upstream's CIA, picture by picture and
+   sample by sample, with a machine-code loop that runs CIA 2's timers in
+   continuous and one-shot (cascaded) modes, keeps restarting the one-shot,
+   and reads both CIAs' timers and ICRs at constantly shifting cycles, while
+   the KERNAL's interrupt runs on CIA 1. 499 of the 500 pictures are
+   distinct, and all are identical to upstream's, as are all the other test
+   programs' pictures and sound.
+
+`hirav/core.c` also gives `c64h_run` GCC's `flatten` attribute, so every
+chip's tick is inlined into the loop. That's not a change to `chips/`, but it
+matters: the calls' entries and exits were a fifth of their profile.
 
 ## The files
 
@@ -110,35 +190,57 @@ Ctrl or Right Alt as fire) in the port the `joystick` setting names.
 
 ## Speed
 
-`rv32emu --profile`, 10 s with the app running, Open ROMs, a held tone:
+`rv32emu --profile`, 20 s with the app running a program that keeps all three
+voices busy (sync and ring modulation included), Open ROMs:
 
-| Where | Share of all instructions |
+| Step | A display frame's emulation (budget 16,667 µs) |
 |---|---|
-| `m6581_tick` (SID) | 21% |
-| `m6526_tick` + `_m6526_tick_timer` (both CIAs) | 20% |
-| `_m6569_decode_pixels` + `m6569_tick` (VIC) | 23% |
-| `_c64_tick` (the glue: memory map, pins) | 12% |
-| `m6502_tick` (the CPU) | 5% |
-| the kernel, idle included | 16% (idle 6%) |
+| upstream, as first ported | ~22,000 µs (falling behind) |
+| SID output once per sample | 22,264 µs |
+| every chip inlined into the loop (`flatten`) | 19,478 µs |
+| VIC fast path, no sprite on | 17,090 µs |
+| SID ticks in batches | 14,349 µs |
+| VIC: 8 pixels in one step | 13,262 µs |
+| CIAs: quiet ticks | **10,004 µs** |
 
-The app takes everything it can get. `-O3` changes nothing. The cost is spread
-across every chip, because each one is ticked every cycle, and chips passes a
-64-bit pin mask through every tick, which costs two instructions per operation
-on RV32. Even the instruction count, which is the emulator's whole measure,
-doesn't fit. The board will be slower still, because the emulator has no
-caches.
+The heaviest program tried so far switches between all five display modes and
+four scroll values in a tight BASIC loop with two sprites on. It takes 11,517
+µs. The CIA stress test (machine code, `ciamc` in the checks above) takes
+9,695 µs. No display frame was missed in any of them.
 
-Where to look, roughly in order of payoff for the change:
+Where the loop's time goes now, by the function each instruction was inlined
+from:
 
-- **The SID's output once per sample, not once per tick.** `_m6581_tick`
-  computes the waveforms, the filter and the mix every tick, and accumulates
-  a float average. Only the oscillators and envelopes need every tick.
-- **The VIC's pixel decode.** A fast path when no sprites are on a line.
-- **The CIAs.** Skipping a CIA tick when its timers aren't running and nothing
-  is pending.
-- **The glue's 64-bit pins**, where a 32-bit view would do.
+| Where | Share of `c64h_run` |
+|---|---|
+| `_c64_tick` (the glue: decoding, pins, memory) | 23% |
+| VIC (`_m6569_*`) | about 26% (11% of it the pixels) |
+| CIAs (`m6526_tick`, both, mostly the quiet-tick check) | 12% |
+| `m6502_tick` (the CPU) | 12% |
+| SID (`_m6581_*`) | about 10% |
 
-Each of these changes upstream code, so each would be a `Hira-V:` change.
+**Andes instructions.** GCC already uses the A25's performance extension
+(`-mcpu=a25`): bit-test branches, bit-field extracts and the like. They're the
+3,905 instructions in `c64.elf` that `objdump` shows as `.insn`. The DSP
+(P-extension) has nothing to do here. What's left is per-tick state machines
+(the CIAs' pipelines and timers, the VIC's bit-serial shifter) and the
+6502's opcode switch: no packed arithmetic, which is what the P-extension
+speeds up. `docs/QuickNES_Porting.md` §9 came to the same conclusion for the
+NES.
+
+**Next, if the board needs more margin:**
+
+- **The glue** (`_c64_tick`): address decoding and 64-bit pin masks every
+  tick, and the CIAs' port inputs assembled every tick even when they're quiet.
+- **The VIC's sprites.** A tick with a sprite on still takes upstream's
+  per-pixel path.
+- **The C2 GPU.** It could draw the VIC's picture: indexed textures through a
+  palette, several layers per row with alpha-0 transparency, and a row's own
+  palette per command. But an app can't reach it. The window manager gives a
+  window one canvas and one palette and makes the commands itself
+  (`kernel/wm_service.hpp`, `RowCmds`). Using it would need a new interface,
+  for example app-supplied per-row layers. Sprite collisions would still need
+  the CPU to evaluate the pixels.
 
 ## Testing
 
@@ -153,7 +255,7 @@ gcc -O2 -std=gnu11 -IChipsC64/chips -IChipsC64/hirav ChipsC64/host/c64host.c Chi
 `emu/tests/c64_prg.py OUT.prg` writes the test program: border and screen
 colours, a line printed, a 440 Hz triangle held on voice 1, then READY.
 
-Not yet written: an `emu/tests/c64.sh` like `quicknes.sh`. That waits on
-speed, since frames can't be checked against the host while the app falls
-behind. It also needs a Linux way to make card images: `quicknes.sh` uses
-macOS's `hdiutil`.
+Not yet written: an `emu/tests/c64.sh` like `quicknes.sh`, checking every
+frame and sample against the host now that the app keeps up. It needs a Linux
+way to make card images, since `quicknes.sh` uses macOS's `hdiutil`.
+`mkfs.vfat --offset` and `udisksctl` do it without root.

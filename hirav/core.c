@@ -36,6 +36,11 @@
 // ticks, which drifts), and stopping where the VIC's beam goes back to the top:
 // the picture in sys->fb is then whole, until the next tick starts the next one.
 // The keyboard's timers (kbd_update) are the caller's: once a display frame.
+// flatten: every chip's tick inlined into this loop. Called a million times a
+// second, m6502_tick, m6526_tick (twice), m6569_tick, m6581_tick and _c64_tick
+// were each a call -- registers saved and restored, the 64-bit pins passed in a
+// pair -- and their entries and exits were a fifth of their profile.
+__attribute__((flatten))
 uint32_t c64h_run(c64_t* sys, uint32_t ticks, bool* frame_end) {
     uint64_t pins = sys->pins;
     uint16_t y = sys->vic.crt.y;
