@@ -44,6 +44,13 @@ __attribute__((flatten))
 uint32_t c64h_run(c64_t* sys, uint32_t ticks, bool* frame_end) {
     uint64_t pins = sys->pins;
     uint16_t y = sys->vic.crt.y;
+    /* The CIAs' quiet ticks assume their inputs unchanged (c64.h, _c64_tick);
+       between runs the frontend may have pressed a key or moved a joystick, so
+       each starts this run with a full tick. */
+#ifdef M6526_HIRAV_QUIET
+    sys->cia_1.hirav_quiet = 0;
+    sys->cia_2.hirav_quiet = 0;
+#endif
     uint32_t n = 0;
     *frame_end = false;
     while (n < ticks) {
@@ -65,7 +72,10 @@ void c64h_init(c64_t* sys, const uint8_t* basic, const uint8_t* kernal, const ui
                void (*audio)(const float* samples, int n, void* user), void* user) {
     c64_desc_t d;
     memset(&d, 0, sizeof d);
-    d.joystick_type = C64_JOYSTICKTYPE_DIGITAL_12;
+    // No keyboard joystick in the core: with one, c64_key_down sends Space and
+    // the cursor keys to the stick instead of the keyboard. The frontend drives
+    // the joysticks itself (c64_joystick), which works with any type.
+    d.joystick_type = C64_JOYSTICKTYPE_NONE;
     d.audio.callback.func = audio;
     d.audio.callback.user_data = user;
     d.audio.num_samples = C64H_SAMPLES;

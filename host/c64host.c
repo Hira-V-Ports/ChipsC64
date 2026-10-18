@@ -3,13 +3,16 @@
 // sound at 48 kHz, a picture whenever the VIC's beam goes back to the top. The
 // reference the app is held to.
 //
-//   c64host ROMDIR FRAMES [PROG.prg] [OUT]
+//   c64host ROMDIR FRAMES [PROG.prg|-] [OUT] [TYPE]
 //
 // ROMDIR holds basic, kernal and chargen (any of the names hirav/roms.h knows).
 // FRAMES display frames are run; a PROG is loaded (and RUN, if it loads at
 // $0801) once BASIC is up (c64h_ready), as the app does. Written to OUT (default c64host):
 // OUT.ppm, the last picture (392 x 272), OUT.raw, every sample (mono s16le,
 // 48 kHz), and on stdout one line a picture, its display frame and a hash.
+// TYPE, if given, is typed once BASIC is up (after the program, if there is
+// one): a key down for 2 display frames, up for 2, as the app sends keys --
+// between runs -- with '|' for RETURN.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +60,8 @@ int main(int argc, char** argv) {
     const unsigned frames = (unsigned)atoi(argv[2]);
     const char* prog = argc > 3 && strcmp(argv[3], "-") ? argv[3] : NULL;
     const char* out = argc > 4 ? argv[4] : "c64host";
+    const char* type = argc > 5 ? argv[5] : NULL;
+    unsigned type_from = 0;
     uint8_t* basic = rom(dir, c64h_basic_names, 0x2000);
     uint8_t* kernal = rom(dir, c64h_kernal_names, 0x2000);
     uint8_t* chars = rom(dir, c64h_chargen_names, 0x1000);
@@ -75,6 +80,17 @@ int main(int argc, char** argv) {
                    r == 1 ? ", RUN" : "", f);
             free(prog_d); prog_d = NULL;
         }
+        if (type && !type_from && !prog_d && (c64h_ready(&sys) || f == C64H_BOOT_FRAMES)) {
+            type_from = f + 30;
+        }
+        if (type && type_from && f >= type_from) {
+            const unsigned k = (f - type_from) / 4, phase = (f - type_from) % 4;
+            if (k < strlen(type)) {
+                const int key = type[k] == '|' ? C64_KEY_RETURN : type[k];
+                if (phase == 0) c64_key_down(&sys, key);
+                if (phase == 2) c64_key_up(&sys, key);
+            }
+        }
         uint32_t left = C64H_TICKS;
         while (left) {
             bool end = false;
@@ -86,6 +102,18 @@ int main(int argc, char** argv) {
             printf("pic %u frame %u %08x\n", pictures++, f, h);
         }
         kbd_update(&sys.kbd, C64H_FRAME_US);
+    }
+    if (getenv("C64HOST_SCREEN")) {   // the text screen ($0400), as screen codes -> ASCII-ish
+        for (int row = 0; row < 25; row++) {
+            char line[41];
+            for (int col = 0; col < 40; col++) {
+                const uint8_t c = sys.ram[0x0400 + row * 40 + col] & 0x7F;
+                line[col] = c == 0x20 ? ' ' : c < 0x20 ? (char)('@' + c) : (char)c;
+            }
+            line[40] = 0;
+            for (int i = 39; i >= 0 && line[i] == ' '; i--) line[i] = 0;
+            if (line[0]) printf("screen %2d |%s\n", row, line);
+        }
     }
     char path[1024];
     snprintf(path, sizeof path, "%s.ppm", out);

@@ -247,6 +247,9 @@ typedef struct {
     bool ir_block;          // ...but the ICR was read in the previous cycle
 } m6526_int_t;
 
+// Hira-V: this m6526_t has quiet ticks (m6526_tick)
+#define M6526_HIRAV_QUIET (1)
+
 // m6526 state
 typedef struct {
     m6526_port_t pa;

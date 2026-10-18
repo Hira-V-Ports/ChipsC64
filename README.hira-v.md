@@ -11,7 +11,7 @@ launch C64 GAME.prg
 
 **Status: real time in the emulator, with a margin.** It boots, loads and
 runs programs, and draws and plays correctly. A display frame's emulation
-takes 9.7 to 11.5 ms of the 16.7 ms it has (58% to 69% of the A25's
+takes 8.2 to 9.9 ms of the 16.7 ms it has (49% to 59% of the A25's
 instructions at 800 MHz), with no display frame missed and no audio gap. The
 board has caches and memory latency the emulator doesn't model, so its margin
 is still to be measured. See [Speed](#speed).
@@ -114,6 +114,30 @@ Each one is marked `Hira-V:` in the source.
    distinct, and all are identical to upstream's, as are all the other test
    programs' pictures and sound.
 
+6. **`systems/c64.h`, the glue: a quiet CIA is skipped whole.** While a CIA is
+   in its quiet ticks and not selected, `_c64_tick` doesn't build its input
+   pins, call it, or unpack its outputs (the keyboard lines, the VIC bank).
+   It counts the tick as owed and passes on the IRQ (or NMI) line. Its inputs
+   can't have changed:
+   - the keyboard matrix and joysticks change only between runs, and
+     `c64h_run` gives both CIAs a full tick at the start of each run;
+   - CIA 1's port A output is the one its last full tick gave;
+   - the cassette's FLAG could only change with a datasette ticking, so with
+     the C1530 switched on the CIAs always take the full tick.
+
+   Checked on the host against upstream's CIA and glue, with text typed into
+   BASIC (750 pictures), and the other test programs: identical.
+7. **`systems/c64.h`, the keymap: `0` was typed as Shift+0.** The shifted layer
+   listed `0` too, and being registered after the unshifted one, it won: `0`
+   reached the C64 with Shift held, which Open ROMs ignores. That `0` is
+   removed.
+
+`hirav/core.c` sets the core's joystick type to `C64_JOYSTICKTYPE_NONE`. With a
+keyboard joystick type, upstream's `c64_key_down` sends Space and the cursor
+keys to the stick instead of the keyboard, so the space bar and the cursor
+keys didn't work. The frontend drives the joysticks itself with `c64_joystick`,
+which works with any type.
+
 `hirav/core.c` also gives `c64h_run` GCC's `flatten` attribute, so every
 chip's tick is inlined into the loop. That's not a change to `chips/`, but it
 matters: the calls' entries and exits were a fifth of their profile.
@@ -201,23 +225,24 @@ voices busy (sync and ring modulation included), Open ROMs:
 | VIC fast path, no sprite on | 17,090 µs |
 | SID ticks in batches | 14,349 µs |
 | VIC: 8 pixels in one step | 13,262 µs |
-| CIAs: quiet ticks | **10,004 µs** |
+| CIAs: quiet ticks | 10,004 µs |
+| glue: a quiet CIA skipped whole | **8,377 µs** |
 
 The heaviest program tried so far switches between all five display modes and
-four scroll values in a tight BASIC loop with two sprites on. It takes 11,517
+four scroll values in a tight BASIC loop with two sprites on. It takes 9,888
 µs. The CIA stress test (machine code, `ciamc` in the checks above) takes
-9,695 µs. No display frame was missed in any of them.
+8,174 µs. No display frame was missed in any of them.
 
 Where the loop's time goes now, by the function each instruction was inlined
 from:
 
 | Where | Share of `c64h_run` |
 |---|---|
+| VIC (`_m6569_*`) | about 32% (13% of it the pixels) |
 | `_c64_tick` (the glue: decoding, pins, memory) | 23% |
-| VIC (`_m6569_*`) | about 26% (11% of it the pixels) |
-| CIAs (`m6526_tick`, both, mostly the quiet-tick check) | 12% |
-| `m6502_tick` (the CPU) | 12% |
-| SID (`_m6581_*`) | about 10% |
+| `m6502_tick` (the CPU) | 14% |
+| SID (`_m6581_*`) | about 14% |
+| CIAs | under 1% (their full ticks only) |
 
 **Andes instructions.** GCC already uses the A25's performance extension
 (`-mcpu=a25`): bit-test branches, bit-field extracts and the like. They're the
@@ -230,8 +255,8 @@ NES.
 
 **Next, if the board needs more margin:**
 
-- **The glue** (`_c64_tick`): address decoding and 64-bit pin masks every
-  tick, and the CIAs' port inputs assembled every tick even when they're quiet.
+- **The glue** (`_c64_tick`): what's left is spread thin. Address decoding,
+  the 64-bit pin masks copied for each chip, and memory reads are each 1–2%.
 - **The VIC's sprites.** A tick with a sprite on still takes upstream's
   per-pixel path.
 - **The C2 GPU.** It could draw the VIC's picture: indexed textures through a
@@ -249,8 +274,12 @@ app does:
 
 ```sh
 gcc -O2 -std=gnu11 -IChipsC64/chips -IChipsC64/hirav ChipsC64/host/c64host.c ChipsC64/hirav/core.c -o c64host
-./c64host ROMDIR FRAMES [PROG.prg] [OUT]   # OUT.ppm (the last picture), OUT.raw (48 kHz mono)
+./c64host ROMDIR FRAMES [PROG.prg|-] [OUT] [TYPE]   # OUT.ppm (the last picture), OUT.raw (48 kHz mono)
+C64HOST_SCREEN=1 ./c64host ...                      # ...and the text screen at the end
 ```
+
+TYPE is typed once BASIC is up, between runs as the app sends keys, with `|`
+for RETURN: `./c64host ROMS 600 - out 'PRINT "HI"|'`.
 
 `emu/tests/c64_prg.py OUT.prg` writes the test program: border and screen
 colours, a line printed, a 440 Hz triangle held on voice 1, then READY.

@@ -641,7 +641,23 @@ static uint64_t _c64_tick(c64_t* sys, uint64_t pins) {
 
         IRQ pin is connected to the CPU IRQ pin
     */
-    {
+    /* Hira-V: a CIA in its quiet ticks (m6526.h, m6526_tick) and not selected
+       is skipped here whole: its inputs cannot have changed -- they are the
+       keyboard matrix and joysticks, which the frontend changes only between
+       runs (c64h_run gives both CIAs a full tick first), CIA-1's own port A
+       output, which is still the one its last full tick gave, and the
+       cassette's FLAG, which only a datasette ticked here could change (so
+       not with one) -- and its outputs are the ones it gave then. Only its IRQ
+       line is passed on, and the tick counted as owed. */
+    const bool hirav_quiet_ok = !sys->c1530.valid;
+    if (hirav_quiet_ok && sys->cia_1.hirav_quiet && !(cia1_pins & M6526_CS)) {
+        sys->cia_1.hirav_quiet--;
+        sys->cia_1.hirav_owed++;
+        if (sys->cia_1.hirav_out & M6526_IRQ) {
+            pins |= M6502_IRQ;
+        }
+    }
+    else {
         // cassette port READ pin is connected to CIA-1 FLAG pin
         const uint8_t pa = ~(sys->kbd_joy2_mask|sys->joy_joy2_mask);
         const uint8_t pb = ~(kbd_scan_columns(&sys->kbd) | sys->kbd_joy1_mask | sys->joy_joy1_mask);
@@ -681,7 +697,14 @@ static uint64_t _c64_tick(c64_t* sys, uint64_t pins) {
 
         CIA-2 IRQ pin connected to CPU NMI pin
     */
-    {
+    if (hirav_quiet_ok && sys->cia_2.hirav_quiet && !(cia2_pins & M6526_CS)) {   // Hira-V: as CIA-1
+        sys->cia_2.hirav_quiet--;
+        sys->cia_2.hirav_owed++;
+        if (sys->cia_2.hirav_out & M6526_IRQ) {
+            pins |= M6502_NMI;
+        }
+    }
+    else {
         M6526_SET_PAB(cia2_pins, 0xFF, 0xFF);
         cia2_pins = m6526_tick(&sys->cia_2, cia2_pins);
         sys->vic_bank_select = ((~M6526_GET_PA(cia2_pins))&3)<<14;
@@ -901,7 +924,7 @@ static void _c64_init_key_map(c64_t* sys) {
         "#wa$zse "
         "%rd&cftx"
         "'yg(bhuv"
-        ")ij0mkon"
+        ")ij mkon"  // Hira-V: no '0' here -- registered after the unshifted '0', it made '0' Shift+0
         " pl >[ <"
         "$ ]    ?"
         "!  \"  q ";
