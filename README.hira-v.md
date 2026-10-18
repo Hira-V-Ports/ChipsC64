@@ -150,7 +150,6 @@ matters: the calls' entries and exits were a fifth of their profile.
 | `hirav/core.c` | The one `CHIPS_IMPL` unit, compiled as C (`c64.h` uses compound literals). Adds `c64h_run` (ticks, stopping at the VIC's vertical retrace), setup, `.prg` loading and the READY check. |
 | `hirav/core.h` | What the frontend sees, and the clock's numbers. Shared with the host reference. |
 | `hirav/roms.h` | The names the three ROMs are looked for under. |
-| `hirav/compat.c` | `__udivdi3`, the core's only need beyond libu's `mem*`. |
 | `host/c64host.c` | The same core on the host, run as the app runs it: the reference. |
 | `roms/` | Your ROMs and programs for testing. Ignored by git; never commit them. |
 
