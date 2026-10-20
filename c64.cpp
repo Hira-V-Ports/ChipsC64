@@ -3,6 +3,9 @@
 //   C64                       BASIC's READY prompt
 //   C64 GAME.prg              the program loaded, and RUN if it is BASIC
 //   launch C64 GAME.prg       (the terminal: a word that is a program runs it)
+//   ... --1x .. --4x           the picture 1 to 4 times as big (2x if not given),
+//                                cut to what the screen holds
+//   ... --no-border            the VIC's 320 x 200 screen alone, its border cropped
 //
 // THE CORE is floooh's chips (ChipsC64/chips/, ChipsC64/README.hira-v.md): the
 // 6510, two 6526 CIAs, the 6569 VIC-II and the 6581 SID, each ticked once a
@@ -64,6 +67,7 @@
 // pictures, pictures the window manager was not ready for (dropped), audio
 // underruns, and the emulation's time.
 #include "libu.hpp"
+#include "magnify.hpp"
 #include "ucfg.hpp"
 #include "hirav/core.h"
 #include "hirav/roms.h"
@@ -105,6 +109,7 @@ u32       g_per = 0;
 i32  g_win = -1;
 u8*  g_canvas = nullptr;
 u32  g_stride = 0;
+u32  g_px = 0, g_py = 0, g_pw = kW, g_ph = kH;  // the part of the picture shown (--no-border: the screen)
 u32  g_cw = kW, g_ch = kH;                 // the client (canvas) size
 u32  g_canvas_id = 0;                      // after a resize: the canvas to present (WM_EV_RESIZED's a)
 i32  g_ox = 0, g_oy = 0;                   // the picture's top-left in it (negative: cropped)
@@ -141,8 +146,8 @@ u32 g_span_late = 0;
 // The picture's place in a client of g_cw x g_ch: centred, 1:1 -- its left on
 // a word, so rows go a word at a time.
 void layout() {
-    g_ox = (i32(g_cw) - i32(kW)) / 2;
-    g_oy = (i32(g_ch) - i32(kH)) / 2;
+    g_ox = (i32(g_cw) - i32(g_pw)) / 2;
+    g_oy = (i32(g_ch) - i32(g_ph)) / 2;
     if (g_ox > 0) g_ox &= ~3;
     g_clear = (1u << kBuffers) - 1u;
 }
@@ -188,9 +193,9 @@ void picture() {
     // The rows and columns of the picture the client shows.
     const u32 sx = g_ox < 0 ? u32(-g_ox) : 0u, sy = g_oy < 0 ? u32(-g_oy) : 0u;
     const u32 dx = g_ox > 0 ? u32(g_ox) : 0u, dy = g_oy > 0 ? u32(g_oy) : 0u;
-    const u32 w = kW - sx < g_cw - dx ? kW - sx : g_cw - dx;
-    const u32 h = kH - sy < g_ch - dy ? kH - sy : g_ch - dy;
-    const u8* src = g_c64->fb + sy * kFbStride + sx;
+    const u32 w = g_pw - sx < g_cw - dx ? g_pw - sx : g_cw - dx;
+    const u32 h = g_ph - sy < g_ch - dy ? g_ph - sy : g_ch - dy;
+    const u8* src = g_c64->fb + (g_py + sy) * kFbStride + g_px + sx;
     u8* dst = base + dy * g_stride + dx;
     for (u32 y = 0; y < h; ++y, src += kFbStride, dst += g_stride) memcpy(dst, src, w);
     present(b);
@@ -477,23 +482,27 @@ u8* load_prg(const char* arg, char* path, u32* size) {
 // ---------------------------------------------------------------------------
 //  Setting up
 // ---------------------------------------------------------------------------
-bool open_window(const char* title, const ucfg::State& state) {
+bool open_window(const char* title, const ucfg::State& state, const Args& args) {
     usys::WmCreate req{};
-    req.w = kW; req.h = kH;
-    req.bg = 0xFF000000u;
-    req.flags = usys::WM_INDEXED8 | usys::WM_FRAME_EVENTS;
-    req.buffers = kBuffers;
     usys::WmGeometry geo{};
-    if (wm_geometry(-1, &geo) == 0) {
+    const bool have_geo = wm_geometry(-1, &geo) == 0;
+    // 2x unless --1x .. --4x, cut to what the screen holds (user/magnify.hpp)
+    if (magnify::no_border(args)) { g_px = 32; g_py = 36; g_pw = 320; g_ph = 200; }
+    const u32 mag = magnify::choose(args, g_pw, g_ph, 2, have_geo ? &geo : nullptr);
+    req.w = g_pw; req.h = g_ph;
+    req.bg = 0xFF000000u;
+    req.flags = usys::WM_INDEXED8 | usys::WM_FRAME_EVENTS | magnify::flag(mag);
+    req.buffers = kBuffers;
+    if (have_geo) {
         // Where it was (state.cfg), fitted to this screen; the first time, centred.
-        ui::fit::Place p{-1, -1, i32(kW), i32(kH)};
+        ui::fit::Place p{-1, -1, i32(g_pw * mag), i32(g_ph * mag)};      // the window: magnified
         state.get("main.x", p.x); state.get("main.y", p.y);
         if (p.x < 0 && p.y < 0) {
             p.x = (geo.screen_w - (p.w + geo.left + geo.right)) / 2;
             p.y = (geo.screen_h - (p.h + geo.top + geo.bottom)) / 2;
         }
         p = ui::fit::window(p, ui::fit::Screen{geo.screen_w, geo.screen_h, geo.left, geo.top, geo.right, geo.bottom});
-        req.x = p.x; req.y = p.y; req.w = u32(p.w); req.h = u32(p.h);
+        req.x = p.x; req.y = p.y;                                    // the canvas stays g_pw x g_ph
     } else {
         req.flags |= usys::WM_PLACE_AUTO;
     }
@@ -555,7 +564,7 @@ int umain(const Args& args) {
 
     static char path[kPath];
     char arg[kPath] = {};
-    if (args.count() > 1) args[1].copy_to(arg, kPath - 1);
+    if (const u32 i = magnify::plain(args)) args[i].copy_to(arg, kPath - 1);
     if (arg[0]) {
         g_prg = load_prg(arg, path, &g_prg_size);
         if (!g_prg || g_prg_size < 3) { Line().s("c64: no such program: ").s(arg).out(); return 1; }
@@ -580,7 +589,7 @@ int umain(const Args& args) {
         for (u32 i = 0; i < end && n + 1 < sizeof title; ++i) title[n++] = name[i];
         title[n] = 0;
     }
-    if (!open_window(title, *state)) return 1;
+    if (!open_window(title, *state, args)) return 1;
     if (!open_sound()) { wm_destroy(g_win); return 1; }
 
     usys::AudioRing& h = g_abuf->h;
