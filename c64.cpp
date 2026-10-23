@@ -123,7 +123,7 @@ u8   g_joy = 0;                            // C64_JOYSTICK_* held
 u8   g_joy_taps = 0;                       // ...pressed since the last frame: held for it
 bool g_joy_on = false;                     // F9: the arrows and fire are the joystick
 u32  g_joy_port = 2;                       // the settings' joystick: 1, 2 or 0
-int  g_sent[0x200];                        // by Set-2 code: the C64 key a press sent, 0 if none
+int  g_sent[0x100];                        // by key (its usage): the C64 key a press sent, 0 if none
 bool g_paused = false;
 bool g_quit = false;
 
@@ -263,7 +263,6 @@ void run_frame() {
 // ---------------------------------------------------------------------------
 //  Keys
 // ---------------------------------------------------------------------------
-constexpr u32 kSet2Space = 0x29;
 
 // The joystick bit a key is, with the joystick on; 0 if none.
 u8 stick_of(const usys::WmEvent& e) {
@@ -274,7 +273,7 @@ u8 stick_of(const usys::WmEvent& e) {
     case usys::KEY_ARROW_RIGHT: return C64_JOYSTICK_RIGHT;
     case usys::KEY_RCTRL: case usys::KEY_RALT: return C64_JOYSTICK_BTN;
     }
-    if (e.x == 0 && (e.a & 0x1FFu) == kSet2Space) return C64_JOYSTICK_BTN;
+    if (e.x == 0 && usys::key_usage(e.a) == usys::HID_KEY_SPACE) return C64_JOYSTICK_BTN;
     return 0;
 }
 
@@ -313,7 +312,7 @@ int c64_key_of(const usys::WmEvent& e) {
 
 void key(const usys::WmEvent& e) {
     const bool down = e.y & usys::KEY_PRESSED;
-    const u32 code = e.a & 0x1FFu;
+    const u32 code = usys::key_usage(e.a);
     if (g_joy_on) {
         if (const u8 bit = stick_of(e)) {
             if (down) { g_joy |= bit; g_joy_taps |= bit; } else g_joy &= u8(~bit);
@@ -350,7 +349,7 @@ void key(const usys::WmEvent& e) {
 
 // Every key let go: losing the focus, or events lost.
 void release_all() {
-    for (u32 i = 0; i < 0x200; ++i) if (g_sent[i]) { c64_key_up(g_c64, g_sent[i]); g_sent[i] = 0; }
+    for (u32 i = 0; i < 0x100; ++i) if (g_sent[i]) { c64_key_up(g_c64, g_sent[i]); g_sent[i] = 0; }
     g_joy = g_joy_taps = 0;
 }
 
