@@ -1,0 +1,27 @@
+# C64.app: the breadbox -- a beige case, brown keys, and the rainbow badge
+B = #c9bc9c
+E = #8f8467
+K = #5a4632
+W = #e8e0cc
+R = #d02828
+O = #e88a20
+Y = #e8d030
+G = #38a038
+U = #3060c8
+16:
+................
+................
+................
+................
+..EEEEEEEEEEEE..
+.EBBBBBBBBBBBBE.
+.EBRRBBBBBBBBBE.
+.EBOYGUBBBBBBBE.
+.EBBBBBBBBBBBBE.
+EBKKKKKKKKKKKBBE
+EBKKKKKKKKKKKBBE
+EBBKKKKKKKKKKKBE
+EBBBKWWWWWWWKBBE
+EEEEEEEEEEEEEEEE
+................
+................
