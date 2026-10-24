@@ -156,7 +156,7 @@ matters: the calls' entries and exits were a fifth of their profile.
 Built by `payload/Makefile` (`C64`): the core into `ChipsC64/obj/libc64.a`,
 the app as a dynamic program (the 6502's opcode switch is a jump table, and
 the chips are wired by function pointers). Its base settings are
-`payload/sd/config/C64/app.base.cfg`; the test program generator is
+`software/disk/config/C64/app.base.cfg`; the test program generator is
 `emu/tests/c64_prg.py`.
 
 ## The ROMs
