@@ -153,7 +153,7 @@ matters: the calls' entries and exits were a fifth of their profile.
 | `host/c64host.c` | The same core on the host, run as the app runs it: the reference. |
 | `roms/` | Your ROMs and programs for testing. Ignored by git; never commit them. |
 
-Built by `payload/Makefile` (`C64`): the core into `ChipsC64/obj/libc64.a`,
+Built by `software/Makefile` (`C64`): the core into `ChipsC64/obj/libc64.a`,
 the app as a dynamic program (the 6502's opcode switch is a jump table, and
 the chips are wired by function pointers). Its base settings are
 `software/disk/config/C64/app.base.cfg`; the test program generator is
