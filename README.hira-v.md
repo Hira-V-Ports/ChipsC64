@@ -9,12 +9,15 @@ C64 GAME.prg               the program loaded once BASIC is up, and RUN if it is
 launch C64 GAME.prg
 ```
 
-**Status: real time in the emulator, with a margin.** It boots, loads and
-runs programs, and draws and plays correctly. A display frame's emulation
-takes 8.2 to 9.9 ms of the 16.7 ms it has (49% to 59% of the A25's
-instructions at 800 MHz), with no display frame missed and no audio gap. The
-board has caches and memory latency the emulator doesn't model, so its margin
-is still to be measured. See [Speed](#speed).
+**Status.** Built for both machines (`DYN_APPS` in `software/Makefile`).
+- **The Tang** (A25, RV32): real time in the emulator, with a margin. It boots,
+  loads and runs programs, and draws and plays correctly. A display frame's
+  emulation takes 8.2 to 9.9 ms of the 16.7 ms it has (49% to 59% of the
+  A25's instructions at 800 MHz), with no display frame missed and no audio
+  gap. The board has caches and memory latency the emulator doesn't model, so
+  its margin is still to be measured. See [Speed](#speed).
+- **The Blackhole** (X280, RV64): boots the free Open ROMs to READY
+  (2026-10-23, `hw_platform/blackhole/docs/Porting.md` §14).
 
 ## Where it came from
 
@@ -35,7 +38,7 @@ Each one is marked `Hira-V:` in the source.
 
 1. **`systems/c64.h`, `c64_load_snapshot`, compiled out** (`HIRAV_NO_SNAPSHOT_LOAD`,
    set by `hirav/core.c`). It keeps a `static c64_t`, which is 800 KiB of
-   `.bss`. A dynamic program's `.bss` is part of its image (`user/dyn.ld`), so
+   `.bss`. A dynamic program's `.bss` is part of its image (`software/lib/libu/dyn.ld`), so
    `c64.bin` was 944 KB, almost all of it zeros. Without the function it is
    142 KB. The app doesn't use snapshots.
 2. **`chips/m6581.h`, the SID: output once per sample.** Upstream computed the
@@ -151,10 +154,10 @@ matters: the calls' entries and exits were a fifth of their profile.
 | `hirav/core.h` | What the frontend sees, and the clock's numbers. Shared with the host reference. |
 | `hirav/roms.h` | The names the three ROMs are looked for under. |
 | `host/c64host.c` | The same core on the host, run as the app runs it: the reference. |
-| `roms/` | Your ROMs and programs for testing. Ignored by git; never commit them. |
+| `roms/` | Your ROMs and programs for testing (make it yourself). Ignored by git; never commit them. |
 
-Built by `software/Makefile` (`C64`): the core into `ChipsC64/obj/libc64.a`,
-the app as a dynamic program (the 6502's opcode switch is a jump table, and
+Built by `software/Makefile` (`C64`): the core into
+`software/build_out/<config>/ports/ChipsC64/libc64.a`, the app as a dynamic program (the 6502's opcode switch is a jump table, and
 the chips are wired by function pointers). Its base settings are
 `software/disk/config/C64/app.base.cfg`; the test program generator is
 `emu/tests/c64_prg.py`.
@@ -163,8 +166,9 @@ the chips are wired by function pointers). Its base settings are
 
 A C64 needs its BASIC (8 KiB), KERNAL (8 KiB) and character (4 KiB) ROMs.
 Commodore's are not free to redistribute, so none ship with the app. It looks
-for them in each `roms` folder of its settings (`/sd/roms/c64/`, then
-`/net/roms/c64/`), under the names in `hirav/roms.h`: `basic`, `kernal`,
+for them in each `roms` folder of its settings (`/net/data/roms/c64/`, then
+`/sd/data/roms/c64/`; programs in `/net/data/assets/c64/`, then
+`/sd/data/assets/c64/`), under the names in `hirav/roms.h`: `basic`, `kernal`,
 `chargen`, with `.bin` or `.rom`, VICE's dump names, or the names of the MEGA65
 project's free [Open ROMs](https://github.com/MEGA65/open-roms)
 (`basic_generic.rom`, `kernal_generic.rom`, `chargen_openroms.rom`).
@@ -213,21 +217,10 @@ Ctrl or Right Alt as fire) in the port the `joystick` setting names.
 
 ## Speed
 
-`rv32emu --profile`, 20 s with the app running a program that keeps all three
-voices busy (sync and ring modulation included), Open ROMs:
-
-| Step | A display frame's emulation (budget 16,667 µs) |
-|---|---|
-| upstream, as first ported | ~22,000 µs (falling behind) |
-| SID output once per sample | 22,264 µs |
-| every chip inlined into the loop (`flatten`) | 19,478 µs |
-| VIC fast path, no sprite on | 17,090 µs |
-| SID ticks in batches | 14,349 µs |
-| VIC: 8 pixels in one step | 13,262 µs |
-| CIAs: quiet ticks | 10,004 µs |
-| glue: a quiet CIA skipped whole | **8,377 µs** |
-
-The heaviest program tried so far switches between all five display modes and
+`rv32emu --profile` (the Tang's A25 at 800 MHz), 20 s with the app running a
+program that keeps all three voices busy (sync and ring modulation included),
+Open ROMs: **8,377 µs** a display frame, of a 16,667 µs budget (2026-10-17; the
+steps that got it there are in [History](#history)). The heaviest program tried so far switches between all five display modes and
 four scroll values in a tight BASIC loop with two sprites on. It takes 9,888
 µs. The CIA stress test (machine code, `ciamc` in the checks above) takes
 8,174 µs. No display frame was missed in any of them.
@@ -262,7 +255,7 @@ NES.
   palette, several layers per row with alpha-0 transparency, and a row's own
   palette per command. But an app can't reach it. The window manager gives a
   window one canvas and one palette and makes the commands itself
-  (`kernel/wm_service.hpp`, `RowCmds`). Using it would need a new interface,
+  (`software/system/kernel/wm_service.hpp`, `kRowCmds`). Using it would need a new interface,
   for example app-supplied per-row layers. Sprite collisions would still need
   the CPU to evaluate the pixels.
 
@@ -284,6 +277,22 @@ for RETURN: `./c64host ROMS 600 - out 'PRINT "HI"|'`.
 colours, a line printed, a 440 Hz triangle held on voice 1, then READY.
 
 Not yet written: an `emu/tests/c64.sh` like `quicknes.sh`, checking every
-frame and sample against the host now that the app keeps up. It needs a Linux
-way to make card images, since `quicknes.sh` uses macOS's `hdiutil`.
-`mkfs.vfat --offset` and `udisksctl` do it without root.
+frame and sample against the host now that the app keeps up. The card images
+are no longer a blocker: the tests' `hdiutil` calls run on Linux through the
+shims in `emu/tools/linux/` (`emu/tools/linux/README.md`).
+
+## History
+
+**Speed, step by step** (2026-10-17, `rv32emu --profile`, the same program as
+in [Speed](#speed)):
+
+| Step | A display frame's emulation (budget 16,667 µs) |
+|---|---|
+| upstream, as first ported | ~22,000 µs (falling behind) |
+| SID output once per sample | 22,264 µs |
+| every chip inlined into the loop (`flatten`) | 19,478 µs |
+| VIC fast path, no sprite on | 17,090 µs |
+| SID ticks in batches | 14,349 µs |
+| VIC: 8 pixels in one step | 13,262 µs |
+| CIAs: quiet ticks | 10,004 µs |
+| glue: a quiet CIA skipped whole | **8,377 µs** |
