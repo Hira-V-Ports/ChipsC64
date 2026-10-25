@@ -24,9 +24,9 @@
 //
 // THE SETTINGS, /sd/config/C64/app.cfg over app.base.cfg (ucfg):
 //
-//   roms = /sd/roms/c64/     where the three ROMs are; one line a folder, in order
-//   prg = /sd/c64/           where a bare program name is looked for; likewise
-//   joystick = 2             the port the keyboard's joystick is in: 1, 2, or 0 (none)
+//   roms = /sd/data/roms/c64/   where the three ROMs are; one line a folder, in order
+//   prg = /sd/data/assets/c64/  where a bare program name is looked for; likewise
+//   joystick = 2                the port the keyboard's joystick is in: 1, 2, or 0 (none)
 //
 // THE CLOCK. A display frame (60 Hz) is exactly 16400 machine ticks, which make
 // exactly 800 samples -- what the audio service takes a display frame -- so the
@@ -449,7 +449,7 @@ template <class F> void each_folder(const char* key, const char* d1, const char*
 // One of the three ROMs: the first of `names` of `size` bytes in a `roms` folder.
 u8* load_rom(const char* const* names, u32 size, const char* what) {
     u8* found = nullptr;
-    each_folder("roms", "/sd/roms/c64/", "/net/roms/c64/", [&](const char* dir) {
+    each_folder("roms", "/net/data/roms/c64/", "/sd/data/roms/c64/", [&](const char* dir) {
         for (const char* const* n = names; *n && !found; ++n) {
             char path[kPath];
             join(path, kPath, dir, *n);
@@ -468,7 +468,7 @@ u8* load_rom(const char* const* names, u32 size, const char* what) {
 u8* load_prg(const char* arg, char* path, u32* size) {
     if (has_slash(arg)) { cat(path, kPath, arg); return slurp(path, size); }
     u8* found = nullptr;
-    each_folder("prg", "/sd/c64/", "/net/c64/", [&](const char* dir) {
+    each_folder("prg", "/net/data/assets/c64/", "/sd/data/assets/c64/", [&](const char* dir) {
         if (found) return;
         join(path, kPath, dir, arg);
         found = slurp(path, size);
@@ -485,7 +485,7 @@ bool open_window(const char* title, const ucfg::State& state, const Args& args) 
     usys::WmCreate req{};
     usys::WmGeometry geo{};
     const bool have_geo = wm_geometry(-1, &geo) == 0;
-    // 2x unless --1x .. --4x, cut to what the screen holds (user/magnify.hpp)
+    // 2x unless --1x .. --4x, cut to what the screen holds (apps/common/magnify.hpp)
     if (magnify::no_border(args)) { g_px = 32; g_py = 36; g_pw = 320; g_ph = 200; }
     const u32 mag = magnify::choose(args, g_pw, g_ph, 2, have_geo ? &geo : nullptr);
     req.w = g_pw; req.h = g_ph;
