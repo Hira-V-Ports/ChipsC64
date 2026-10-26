@@ -1,7 +1,9 @@
 # A Commodore 64 on Hira-V
 
 `C64.app`: a PAL Commodore 64 in a window. floooh's chips emulators, with a
-Hira-V frontend, ported the way `docs/QuickNES_Porting.md` describes.
+Hira-V frontend, ported the way `docs/QuickNES_Porting.md` describes. It is the
+cycle-accurate alternative to `FrodoC64.app`, meant for faster hardware such as
+the Blackhole; on the Tang, Frodo is the everyday C64.
 
 ```
 C64                        BASIC's READY prompt
@@ -9,13 +11,14 @@ C64 GAME.prg               the program loaded once BASIC is up, and RUN if it is
 launch C64 GAME.prg
 ```
 
-**Status.** Built for both machines (`DYN_APPS` in `software/Makefile`).
+**Status.** Built for both machines (`DYN_APPS` in `software/Makefile`), and tested
+working on both (2026-10-26).
 - **The Tang** (A25, RV32): real time in the emulator, with a margin. It boots,
   loads and runs programs, and draws and plays correctly. A display frame's
   emulation takes 8.2 to 9.9 ms of the 16.7 ms it has (49% to 59% of the
   A25's instructions at 800 MHz), with no display frame missed and no audio
-  gap. The board has caches and memory latency the emulator doesn't model, so
-  its margin is still to be measured. See [Speed](#speed).
+  gap. It works on the board (2026-10-26), but the board has caches and memory
+  latency the emulator doesn't model, so its margin is still to be measured. See [Speed](#speed).
 - **The Blackhole** (X280, RV64): boots the free Open ROMs to READY
   (2026-10-23, `hw_platform/blackhole/docs/Porting.md` §14).
 
@@ -200,7 +203,9 @@ window buffer and presented. About one display frame in six shows a picture
 twice, as a 50 Hz machine must on a 60 Hz screen. The window is `WM_INDEXED8`
 with the VIC's 16 colours as a fixed palette, so there's no per-frame palette
 work. A smaller window shows the middle of the picture, and a bigger one
-centres it.
+centres it. The window manager magnifies it: 2× by default, `--1x`..`--4x` to
+choose, cut to what the screen holds; `--no-border` shows the 320 × 200 screen
+alone (`a136aad`).
 
 **Loading.** A program is put into memory when `c64h_ready` says BASIC is
 waiting: `READY.` at the start of a screen line, an empty keyboard buffer
