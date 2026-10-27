@@ -87,7 +87,7 @@ using i16 = int16_t;
 
 constexpr u32 kW = C64H_W, kH = C64H_H;
 constexpr u32 kFbStride = M6569_FRAMEBUFFER_WIDTH;
-constexpr u32 kBuffers = 3;
+constexpr u32 kBuffers = 4;                // on screen, taken, waiting, and one drawn: one always free
 constexpr u32 kLead = 3;                  // frames of sound ahead of the mixer, put there at open
 constexpr u32 kLow = 1, kHigh = 5;        // the guard: past these, a frame more or less
 constexpr u32 kCatchUpMax = 4;            // display frames run at one wake, at most
@@ -159,10 +159,9 @@ bool busy(u32 b) {
     return false;
 }
 
-// A buffer to draw into: not on screen, not waiting to be, and room in the
-// queue for its present. kBuffers if none.
+// A buffer to draw into: not on screen, not waiting to be. kBuffers if none -- which
+// cannot be: a present replaces the one waiting (present()), so at most three are.
 u32 free_buffer() {
-    if (g_queued >= kBuffers - 1) return kBuffers;
     u32 b = 0;
     while (b < kBuffers && busy(b)) ++b;
     return b;
@@ -177,14 +176,27 @@ void on_shown(u32 b) {
     g_shown = i32(b);
 }
 
+// Presented as the LATEST: it replaces a picture still waiting (never seen: that buffer is
+// ours again, the picture counted dropped), so a frame late or a burst of them shows the
+// newest picture, not one older -- the least latency.
+i32 present_latest(u32 b) {
+    const i32 dropped = wm_present(g_win, b | usys::WM_PRESENT_LATEST, g_canvas_id);
+    if (dropped <= 0) return dropped;
+    u32 k = 0;
+    for (u32 j = 0; j < g_queued; ++j)
+        if (!(u32(dropped) & (1u << g_queue[j]))) g_queue[k++] = g_queue[j];
+    g_drops += g_queued - k;
+    g_queued = k;
+    return 0;
+}
+
 void present(u32 b) {
-    if (wm_present(g_win, b, g_canvas_id) < 0) { ++g_drops; return; }
+    if (present_latest(b) < 0) { ++g_drops; return; }
     g_queue[g_queued++] = b;
 }
 
 // The VIC's picture, whole (its beam just went back to the top), into a free
-// buffer and presented. None free: this picture is dropped -- the next is 20 ms
-// away.
+// buffer and presented, replacing one still waiting (there is always one free).
 void picture() {
     ++g_pictures;
     const u32 b = free_buffer();
