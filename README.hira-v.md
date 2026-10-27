@@ -286,8 +286,8 @@ colours, a line printed, a 440 Hz triangle held on voice 1, then READY.
 
 Not yet written: an `emu/tests/c64.sh` like `quicknes.sh`, checking every
 frame and sample against the host now that the app keeps up. The card images
-are no longer a blocker: the tests' `hdiutil` calls run on Linux through the
-shims in `emu/tools/linux/` (`emu/tools/linux/README.md`).
+are no longer a blocker: the tests make them with `emu/tests/fixture.sh`
+(`tools/mkdisk.py` and mtools), on Linux as on the Mac.
 
 ## History
 
