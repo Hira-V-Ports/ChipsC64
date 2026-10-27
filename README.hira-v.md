@@ -202,10 +202,13 @@ raster line 303). The picture is whole there, so it is copied into a free
 window buffer and presented. About one display frame in six shows a picture
 twice, as a 50 Hz machine must on a 60 Hz screen. The window is `WM_INDEXED8`
 with the VIC's 16 colours as a fixed palette, so there's no per-frame palette
-work. A smaller window shows the middle of the picture, and a bigger one
-centres it. The window manager magnifies it: 2× by default, `--1x`..`--4x` to
-choose, cut to what the screen holds; `--no-border` shows the 320 × 200 screen
-alone (`a136aad`).
+work. The picture is a canvas view of the machine's own size, drawn by the window manager at the
+window's size, box-filtered (`software/apps/common/picture.hpp`). Drag the frame to any size: the
+picture fits inside, centred, with its proportions kept; let go and the window shrinks round it.
+Ctrl+F11 / Ctrl+F12 step to the next whole size down / up (¼ to 4×); it never goes below ¼ or
+above 4×. It opens at the size it last had (`state.cfg` `main.w`/`main.h`), or with
+`--size=WxH`, `--size=I:O` (input to output pixels: `2:1` half, `1:3` three times) or
+`--size=auto` (the biggest whole size that fits the screen, 2× at most; also the first time). `--no-border` shows the 320 × 200 screen alone (`a136aad`).
 
 **Loading.** A program is put into memory when `c64h_ready` says BASIC is
 waiting: `READY.` at the start of a screen line, an empty keyboard buffer

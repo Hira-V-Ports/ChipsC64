@@ -67,7 +67,7 @@
 // pictures, pictures the window manager was not ready for (dropped), audio
 // underruns, and the emulation's time.
 #include "libu.hpp"
-#include "magnify.hpp"
+#include "picture.hpp"
 #include "ucfg.hpp"
 #include "hirav/core.h"
 #include "hirav/roms.h"
@@ -111,7 +111,8 @@ u8*  g_canvas = nullptr;
 u32  g_stride = 0;
 u32  g_px = 0, g_py = 0, g_pw = kW, g_ph = kH;  // the part of the picture shown (--no-border: the screen)
 u32  g_cw = kW, g_ch = kH;                 // the client (canvas) size
-u32  g_canvas_id = 0;                      // after a resize: the canvas to present (WM_EV_RESIZED's a)
+usys::uaddr_t g_canvas_id = 0;             // the canvas view's texture: what a present names
+picture::Window g_pic;                      // the window: the picture's view and its size
 i32  g_ox = 0, g_oy = 0;                   // the picture's top-left in it (negative: cropped)
 u32  g_clear = 0;                          // buffers to clear to black before drawing (bit b)
 i32  g_shown = -1;                         // the buffer on screen
@@ -311,6 +312,7 @@ int c64_key_of(const usys::WmEvent& e) {
 }
 
 void key(const usys::WmEvent& e) {
+    if (g_pic.key(e)) return;                         // Ctrl+F11 / Ctrl+F12: the next whole size (picture.hpp)
     const bool down = e.y & usys::KEY_PRESSED;
     const u32 code = usys::key_usage(e.a);
     if (g_joy_on) {
@@ -353,12 +355,6 @@ void release_all() {
     g_joy = g_joy_taps = 0;
 }
 
-// A resize: the picture drawn at the largest whole scale that fits the window (magnify.hpp);
-// the canvas -- the machine's picture, its size -- is untouched.
-void resized(const usys::WmEvent& e) {
-    magnify::fit(g_win, g_pw, g_ph, e.x, e.y);
-}
-
 // A display frame (or several, if a WM_EV_FRAME replaced an unread one).
 u32  g_due = 0;
 bool g_ticked = false;
@@ -381,7 +377,7 @@ void events(bool block) {
             case usys::WM_EV_KEY:   key(e); break;
             case usys::WM_EV_SHOWN: on_shown(u32(e.x)); break;
             case usys::WM_EV_FRAME: tick(u16(e.x)); break;
-            case usys::WM_EV_RESIZED: resized(e); break;
+            case usys::WM_EV_RESIZED: g_pic.resized(e); break;
             case usys::WM_EV_CLOSE: g_quit = true; break;
             case usys::WM_EV_FOCUS: if (!e.a) release_all(); break;
             case usys::WM_EV_LOST:  release_all(); break;
@@ -477,42 +473,30 @@ u8* load_prg(const char* arg, char* path, u32* size) {
 // ---------------------------------------------------------------------------
 bool open_window(const char* title, const ucfg::State& state, const Args& args) {
     usys::WmCreate req{};
-    usys::WmGeometry geo{};
-    const bool have_geo = wm_geometry(-1, &geo) == 0;
-    // 2x unless --1x .. --4x, cut to what the screen holds (apps/common/magnify.hpp)
-    if (magnify::no_border(args)) { g_px = 32; g_py = 36; g_pw = 320; g_ph = 200; }
-    const u32 mag = magnify::choose(args, g_pw, g_ph, 2, have_geo ? &geo : nullptr);
-    req.w = g_pw; req.h = g_ph;
-    req.bg = 0xFF000000u;
-    req.flags = usys::WM_INDEXED8 | usys::WM_FRAME_EVENTS;
-    req.buffers = kBuffers;
-    if (have_geo) {
-        // Where it was (state.cfg), fitted to this screen; the first time, centred.
-        ui::fit::Place p{-1, -1, i32(g_pw * mag), i32(g_ph * mag)};      // the window: magnified
-        state.get("main.x", p.x); state.get("main.y", p.y);
-        if (p.x < 0 && p.y < 0) {
-            p.x = (geo.screen_w - (p.w + geo.left + geo.right)) / 2;
-            p.y = (geo.screen_h - (p.h + geo.top + geo.bottom)) / 2;
-        }
-        p = ui::fit::window(p, ui::fit::Screen{geo.screen_w, geo.screen_h, geo.left, geo.top, geo.right, geo.bottom});
-        req.x = p.x; req.y = p.y;                                    // the canvas stays g_pw x g_ph
-    } else {
-        req.flags |= usys::WM_PLACE_AUTO;
-    }
-    magnify::apply(req, mag);
-    g_win = wm_create(&req);
-    if (g_win < 0) { Line().s("c64: no window: ").d(g_win).out(); return false; }
-    g_canvas = reinterpret_cast<u8*>(uintptr_t(req.canvas));
-    g_stride = req.stride;
-    g_cw = req.w; g_ch = req.h;
+    // The picture: the machine's own size (--no-border: its screen alone), a canvas view the window
+    // manager draws at the window's size (apps/common/picture.hpp).
+    if (picture::no_border(args)) { g_px = 32; g_py = 36; g_pw = 320; g_ph = 200; }
+    req.bg = 0xFF000000u;                                           // the filler: the bars while it is resized
+    req.flags = usys::WM_FRAME_EVENTS;
+    if (!picture::no_border(args)) g_pic.crop(16, 20, 352, 232);        // what a TV shows: the screen (32, 36) and 16 px of border round it
+    if (!g_pic.open(req, g_pw, g_ph, state, args, "c64")) return false;
+    g_win = g_pic.win;
+    usys::WmCanvas cq{};
+    cq.w = g_pw; cq.h = g_ph; cq.flags = usys::WM_INDEXED8; cq.buffers = kBuffers;
+    if (!g_pic.canvas(cq, "c64")) return false;
+    g_canvas = reinterpret_cast<u8*>(uintptr_t(cq.canvas));
+    g_canvas_id = cq.canvas;
+    g_stride = cq.stride;
+    g_cw = g_pw; g_ch = g_ph;
     layout();
-    u32* pal = reinterpret_cast<u32*>(uintptr_t(req.palette));
+    u32* pal = reinterpret_cast<u32*>(uintptr_t(cq.palette));
     const u32* vic = c64h_palette();
     for (u32 i = 0; i < 256; ++i) pal[i] = i < 16 ? vic[i] : 0xFF000000u;
     wm_title(g_win, ustr(title));
     memset(g_canvas, kBlack, g_stride * g_ch);
     g_clear &= ~1u;
     present(0);
+    wm_present(g_win);                                              // and the window
     return true;
 }
 
@@ -558,7 +542,7 @@ int umain(const Args& args) {
 
     static char path[kPath];
     char arg[kPath] = {};
-    if (const u32 i = magnify::plain(args)) args[i].copy_to(arg, kPath - 1);
+    if (const u32 i = picture::plain(args)) args[i].copy_to(arg, kPath - 1);
     if (arg[0]) {
         g_prg = load_prg(arg, path, &g_prg_size);
         if (!g_prg || g_prg_size < 3) { Line().s("c64: no such program: ").s(arg).out(); return 1; }
@@ -604,11 +588,7 @@ int umain(const Args& args) {
 
     const u32 underruns = g_abuf->h.underruns;
     audio_close(g_stream);
-    usys::WmGeometry geo{};                           // where it was, for next time
-    if (wm_geometry(g_win, &geo) == 0) {
-        state->set("main.x", geo.x); state->set("main.y", geo.y);
-        state->save();
-    }
+    g_pic.save(*state);                               // where it was and how big, for next time
     report(underruns);
     wm_destroy(g_win);
     return 0;
