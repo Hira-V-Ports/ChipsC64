@@ -353,16 +353,10 @@ void release_all() {
     g_joy = g_joy_taps = 0;
 }
 
-// A new canvas (WM_EV_RESIZED): drawn from the next picture on, cleared to
-// black around it. The old canvas's buffers are the window manager's to
-// retire; what was queued on it is forgotten.
+// A resize: the picture drawn at the largest whole scale that fits the window (magnify.hpp);
+// the canvas -- the machine's picture, its size -- is untouched.
 void resized(const usys::WmEvent& e) {
-    g_canvas = reinterpret_cast<u8*>(uintptr_t(e.a));
-    g_canvas_id = e.a;
-    g_stride = e.b & ~usys::WM_RESIZE_DONE;
-    g_cw = u32(e.x); g_ch = u32(e.y);
-    layout();
-    g_queued = 0; g_shown = -1;
+    magnify::fit(g_win, g_pw, g_ph, e.x, e.y);
 }
 
 // A display frame (or several, if a WM_EV_FRAME replaced an unread one).
@@ -490,7 +484,7 @@ bool open_window(const char* title, const ucfg::State& state, const Args& args) 
     const u32 mag = magnify::choose(args, g_pw, g_ph, 2, have_geo ? &geo : nullptr);
     req.w = g_pw; req.h = g_ph;
     req.bg = 0xFF000000u;
-    req.flags = usys::WM_INDEXED8 | usys::WM_FRAME_EVENTS | magnify::flag(mag);
+    req.flags = usys::WM_INDEXED8 | usys::WM_FRAME_EVENTS;
     req.buffers = kBuffers;
     if (have_geo) {
         // Where it was (state.cfg), fitted to this screen; the first time, centred.
@@ -505,6 +499,7 @@ bool open_window(const char* title, const ucfg::State& state, const Args& args) 
     } else {
         req.flags |= usys::WM_PLACE_AUTO;
     }
+    magnify::apply(req, mag);
     g_win = wm_create(&req);
     if (g_win < 0) { Line().s("c64: no window: ").d(g_win).out(); return false; }
     g_canvas = reinterpret_cast<u8*>(uintptr_t(req.canvas));
