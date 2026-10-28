@@ -26,7 +26,8 @@
 //
 //   roms = /sd/data/roms/c64/   where the three ROMs are; one line a folder, in order
 //   prg = /sd/data/assets/c64/  where a bare program name is looked for; likewise
-//   joystick = 2                the port the keyboard's joystick is in: 1, 2, or 0 (none)
+//   keyboard = characters       how the PC's keys type: characters (what a key types is what
+//                               the C64 gets) or positions (the C64's key where the PC's is)
 //
 // THE CLOCK. A display frame (60 Hz) is exactly 16400 machine ticks, which make
 // exactly 800 samples -- what the audio service takes a display frame -- so the
@@ -43,24 +44,21 @@
 // at 392 x 272, where it was last, fitted to the screen; a smaller window shows
 // the middle (the border's edges go first), a bigger one centres the picture.
 //
-// THE KEYBOARD types what the keys say: a character goes to the C64 as that
-// character, so a layout's own symbols land where the C64 has them (the
-// machine's own shift is added where it needs one). Letters are swapped in
-// case, as on every PC-hosted C64: unshifted they type the C64's capitals,
-// shifted its graphics. And:
-//
-//   Esc            RUN/STOP (Shift: RUN)   Tab, Ctrl     CTRL
-//   Backspace      DEL (Shift: INST)       Alt, Win      C= (the Commodore key)
-//   Home           HOME (Shift: CLR)       Page Up       RESTORE
-//   arrows         the cursor keys         F1..F8        F1..F8
-//   F9             the keyboard joystick on or off (it starts off)
-//   F12            reset                   Pause         pause
-//
-// With the joystick on, the arrows are the stick and Space, Right Ctrl and
-// Right Alt its fire button, in the port `joystick` says. A key's release goes
-// to the key its press went to (a release carries no character), and a tap
-// between two frames is held long enough for the machine to see it (chips's
+// THE KEYBOARD is the C64s' own (apps/common/c64keyboard.hpp, Frodo C64's too): by
+// characters (the setting's default: Shift+' types ", the C64's Shift+2) or by positions.
+// Return, Space, Backspace (DEL; Shift: INST), Insert, Delete and the arrows (the cursor keys)
+// either way. The matrix keys go to chips's keyboard as keys of their own (0x80 + the key's
+// place), and a tap between two frames is held long enough for the machine to see it (chips's
 // keyboard keeps a key down a frame at least).
+//
+// THE C64'S OWN KEYS AND ITS JOYSTICKS are game controls (lib/libu/upadmap.hpp; docs/Gamepads.md
+// "The C64s"): RUN/STOP, RESTORE, C=, CTRL, F1..F8, CLR/HOME, the pound, the arrows <- and ^, and
+// both joysticks, each bound to keys and/or a game controller's controls, in
+// /sd/config/ChipsC64/controls.cfg over controls.base.cfg (Esc, Page Up, Left Alt, Tab, F1..F8,
+// Home, End, `, Page Down; joystick 2 on the keypad). Ctrl+F2 opens the system's dialog for them.
+// A key bound to one is the function's, not typed. And the app's own:
+//
+//   F12            reset                   Pause         pause
 //
 // Every 10 s it says what a display frame's emulation took, against the 16667
 // us a display frame has; on closing, what it measured: display frames,
@@ -71,6 +69,8 @@
 #include "ucfg.hpp"
 #include "hirav/core.h"
 #include "hirav/roms.h"
+#include "c64keyboard.hpp"                 // apps/common: the C64s' keyboard and controls
+#include "upadmap.hpp"                     // the game controls (lib/libu)
 #include "ui/fit.hpp"
 
 using namespace u;
@@ -120,11 +120,10 @@ u32  g_queue[kBuffers] = {};               // presented, not yet seen, oldest fi
 u32  g_queued = 0;
 
 // Input and state.
-u8   g_joy = 0;                            // C64_JOYSTICK_* held
-u8   g_joy_taps = 0;                       // ...pressed since the last frame: held for it
-bool g_joy_on = false;                     // F9: the arrows and fire are the joystick
-u32  g_joy_port = 2;                       // the settings' joystick: 1, 2 or 0
-int  g_sent[0x100];                        // by key (its usage): the C64 key a press sent, 0 if none
+c64kbd::Keyboard g_kbd;                     // the PC's keys as the C64's
+upadmap::Input*  g_controls = nullptr;      // the C64's own keys and its joysticks (game controls)
+upadmap::Edges   g_edges;
+constexpr int kRawKey = 0x80;              // chips's keyboard: 0x80 + a matrix key, as itself
 bool g_paused = false;
 bool g_quit = false;
 
@@ -235,6 +234,8 @@ extern "C" void on_audio(const float* s, int n, void*) {
     sound_out(u32(n), out);
 }
 
+void controls_frame();                     // (Keys, below)
+
 // ---------------------------------------------------------------------------
 //  One display frame
 // ---------------------------------------------------------------------------
@@ -249,10 +250,8 @@ void run_frame() {
         free(g_prg); g_prg = nullptr;
     }
     ++g_boot;
-    // The joystick: what is held, and what was tapped since the last frame.
-    const u8 j = g_joy_on ? u8(g_joy | g_joy_taps) : u8(0);
-    g_joy_taps = 0;
-    c64_joystick(g_c64, g_joy_port == 1 ? j : u8(0), g_joy_port == 2 ? j : u8(0));
+    // The game controls: the C64's keys pressed and let go, and the joysticks as they are.
+    controls_frame();
     // The frame's ticks, a picture wherever the VIC finishes one.
     for (u32 left = C64H_TICKS; left;) {
         bool end = false;
@@ -277,94 +276,60 @@ void run_frame() {
 //  Keys
 // ---------------------------------------------------------------------------
 
-// The joystick bit a key is, with the joystick on; 0 if none.
-u8 stick_of(const usys::WmEvent& e) {
-    switch (e.x) {
-    case usys::KEY_ARROW_UP:    return C64_JOYSTICK_UP;
-    case usys::KEY_ARROW_DOWN:  return C64_JOYSTICK_DOWN;
-    case usys::KEY_ARROW_LEFT:  return C64_JOYSTICK_LEFT;
-    case usys::KEY_ARROW_RIGHT: return C64_JOYSTICK_RIGHT;
-    case usys::KEY_RCTRL: case usys::KEY_RALT: return C64_JOYSTICK_BTN;
-    }
-    if (e.x == 0 && usys::key_usage(e.a) == usys::HID_KEY_SPACE) return C64_JOYSTICK_BTN;
-    return 0;
+// A matrix key into chips's keyboard (its own keycode: kRawKey + the key).
+void matrix(int m, bool down) {
+    if (down) c64_key_down(g_c64, kRawKey + m); else c64_key_up(g_c64, kRawKey + m);
 }
 
-// The C64 key a press is (c64.h's C64_KEY_*, or a character its keyboard has);
-// 0 if none.
-int c64_key_of(const usys::WmEvent& e) {
-    const bool shift = e.y & usys::MOD_SHIFT;
-    switch (e.x) {
-    case usys::KEY_ESCAPE:      return shift ? C64_KEY_RUN : C64_KEY_STOP;
-    case usys::KEY_ENTER:       return C64_KEY_RETURN;
-    case usys::KEY_BACKSPACE:   return shift ? C64_KEY_INST : C64_KEY_DEL;
-    case usys::KEY_INSERT:      return C64_KEY_INST;
-    case usys::KEY_DELETE:      return C64_KEY_DEL;
-    case usys::KEY_HOME:        return shift ? C64_KEY_CLR : C64_KEY_HOME;
-    case usys::KEY_PAGEUP:      return C64_KEY_RESTORE;
-    case usys::KEY_ARROW_UP:    return C64_KEY_CSRUP;
-    case usys::KEY_ARROW_DOWN:  return C64_KEY_CSRDOWN;
-    case usys::KEY_ARROW_LEFT:  return C64_KEY_CSRLEFT;
-    case usys::KEY_ARROW_RIGHT: return C64_KEY_CSRRIGHT;
-    case usys::KEY_TAB: case usys::KEY_LCTRL: case usys::KEY_RCTRL: return C64_KEY_CTRL;
-    case usys::KEY_LALT: case usys::KEY_RALT: case usys::KEY_LGUI: case usys::KEY_RGUI: return C64_KEY_CBM;
-    case usys::KEY_F1: return C64_KEY_F1;  case usys::KEY_F2: return C64_KEY_F2;
-    case usys::KEY_F3: return C64_KEY_F3;  case usys::KEY_F4: return C64_KEY_F4;
-    case usys::KEY_F5: return C64_KEY_F5;  case usys::KEY_F6: return C64_KEY_F6;
-    case usys::KEY_F7: return C64_KEY_F7;  case usys::KEY_F8: return C64_KEY_F8;
-    }
-    u32 c = e.b;
-    if (c == ' ') return C64_KEY_SPACE;
-    if (c >= 'a' && c <= 'z') return int(c - 'a' + 'A');          // the C64's capitals, unshifted
-    if (c >= 'A' && c <= 'Z') return int(c - 'A' + 'a');          // ...and its graphics, shifted
-    if (c == '`') return C64_KEY_LEFT;                              // the left-arrow key, where ` is
-    if (c == '\\') return '~';                                      // the pound sign, where \ is
-    if (c > 0x20 && c < 0x7F) return int(c);                        // a symbol: where the C64 has it
-    return 0;
+// Once a frame: each function pressed or let go -- a C64 key held while it is, RESTORE the NMI
+// -- and each joystick as its functions are held.
+void controls_frame() {
+    if (!g_controls) return;
+    g_controls->poll();
+    g_edges.each(*g_controls, 0, [](u32 f, bool down) {
+        const c64kbd::Function& fn = c64kbd::kFunctions[f];
+        if (fn.m == c64kbd::kRestore) { if (down) c64_key_down(g_c64, C64_KEY_RESTORE); else c64_key_up(g_c64, C64_KEY_RESTORE); }
+        else if (fn.m >= 0) g_kbd.press(c64kbd::Key{fn.m, fn.shift}, down, matrix);
+    });
+    u8 j[3] = {};
+    for (u32 f = 0; f < c64kbd::kFunctionCount; ++f)
+        if (c64kbd::kFunctions[f].port && g_controls->down(0, f)) j[c64kbd::kFunctions[f].port] |= c64kbd::kFunctions[f].joy;
+    g_controls->end_frame();
+    // (c64kbd's JOY_* bits are chips's C64_JOYSTICK_*: up, down, left, right, fire)
+    c64_joystick(g_c64, j[1], j[2]);
 }
 
 void key(const usys::WmEvent& e) {
     if (g_pic.key(e)) return;                         // Ctrl+F11 / Ctrl+F12: the next whole size (picture.hpp)
+    if (upadmap::dialog_key(e)) {                     // Ctrl+F2: the game controls' dialog
+        if (g_controls && g_controls->open_dialog("Chips C64", nullptr, 0) <= 0) Line().s("c64: the controls dialog would not start").out();
+        return;
+    }
+    if (g_controls) g_controls->key(e);
     const bool down = e.y & usys::KEY_PRESSED;
-    const u32 code = usys::key_usage(e.a);
-    if (g_joy_on) {
-        if (const u8 bit = stick_of(e)) {
-            if (down) { g_joy |= bit; g_joy_taps |= bit; } else g_joy &= u8(~bit);
+    const u8 code = u8(usys::key_usage(e.a));
+    if (down && !(e.y & usys::KEY_REPEAT)) {
+        if (e.x == usys::KEY_PAUSE) {
+            g_paused = !g_paused;
+            Line().s("c64: ").s(g_paused ? "paused" : "running").out();
+            return;
+        }
+        if (e.x == usys::KEY_F12) {
+            c64_reset(g_c64);
+            Line().s("c64: reset").out();
             return;
         }
     }
-    if (!down) {                                       // to the key its press went to
-        if (g_sent[code]) { c64_key_up(g_c64, g_sent[code]); g_sent[code] = 0; }
-        return;
-    }
-    if (e.y & usys::KEY_REPEAT) return;                // the C64 repeats keys itself
-    if (e.x == usys::KEY_PAUSE) {
-        g_paused = !g_paused;
-        Line().s("c64: ").s(g_paused ? "paused" : "running").out();
-        return;
-    }
-    if (e.x == usys::KEY_F9) {
-        g_joy_on = !g_joy_on;
-        g_joy = g_joy_taps = 0;
-        Line().s("c64: keyboard joystick ").s(g_joy_on ? "on, port " : "off").d(g_joy_on ? i32(g_joy_port) : 0).out();
-        return;
-    }
-    if (e.x == usys::KEY_F12) {
-        c64_reset(g_c64);
-        Line().s("c64: reset").out();
-        return;
-    }
-    if (const int k = c64_key_of(e)) {
-        if (g_sent[code]) c64_key_up(g_c64, g_sent[code]);
-        c64_key_down(g_c64, k);
-        g_sent[code] = k;
-    }
+    if (down && (e.y & usys::KEY_REPEAT)) return;     // the C64 repeats keys itself
+    if (down && g_controls && g_controls->key_bound(0, code)) return;   // a function's key (controls_frame)
+    g_kbd.key(code, down ? e.b : 0, (e.y & usys::MOD_SHIFT) != 0, down, matrix);
 }
 
 // Every key let go: losing the focus, or events lost.
 void release_all() {
-    for (u32 i = 0; i < 0x100; ++i) if (g_sent[i]) { c64_key_up(g_c64, g_sent[i]); g_sent[i] = 0; }
-    g_joy = g_joy_taps = 0;
+    g_kbd.release_all(matrix);
+    if (g_controls) g_controls->all_up();
+    g_edges.release(0, [](u32 f, bool) { if (c64kbd::kFunctions[f].m == c64kbd::kRestore) c64_key_up(g_c64, C64_KEY_RESTORE); });
 }
 
 // A display frame (or several, if a WM_EV_FRAME replaced an unread one).
@@ -543,9 +508,8 @@ void report(u32 underruns) {
 int umain(const Args& args) {
     g_config = ucfg::load_cfg(args);
     ucfg::State* state = new ucfg::State(args);
-    char port[8] = {};
-    if (g_config.get("joystick", port, sizeof port) && port[0] >= '0' && port[0] <= '2' && !port[1])
-        g_joy_port = u32(port[0] - '0');
+    char mode[16] = {};
+    if (g_config.get("keyboard", mode, sizeof mode) && ustr(mode) == ustr("positions")) g_kbd.mode = c64kbd::Keyboard::Positions;
 
     u8* basic = load_rom(c64h_basic_names, 0x2000, "BASIC");
     u8* kernal = load_rom(c64h_kernal_names, 0x2000, "KERNAL");
@@ -565,6 +529,20 @@ int umain(const Args& args) {
     if (!g_c64) { Line().s("c64: out of memory").out(); return 1; }
     c64h_init(g_c64, basic, kernal, chars, on_audio, nullptr);
     free(basic); free(kernal); free(chars);           // c64_init keeps its own copies
+    // The matrix's 64 keys as keys of chips's keyboard (c64keyboard.hpp's: kRawKey + row * 8 + column).
+    for (int m = 0; m < 64; ++m) kbd_register_key(&g_c64->kbd, kRawKey + m, m & 7, m >> 3, 0);
+    {
+        // The game controls: controls.cfg beside the settings, over its base (upadmap).
+        static char name[96], cpath[kPath];
+        static const char* names[c64kbd::kFunctionCount];
+        for (u32 f = 0; f < c64kbd::kFunctionCount; ++f) names[f] = c64kbd::kFunctions[f].name;
+        ucfg::app_name(args, name, sizeof name);
+        cat(cpath, kPath, "/sd/config/", name, "/controls.cfg");
+        g_controls = new upadmap::Input();
+        g_controls->begin(cpath, names, c64kbd::kFunctionCount, 1);
+        if (!g_controls->load()) Line().s("c64: controls: neither ").s(cpath).s(" nor its .base.cfg").out();
+    }
+    Line().s("c64: keyboard by ").s(g_kbd.mode == c64kbd::Keyboard::Positions ? "positions" : "characters").out();
     // Where it runs: a fault's pc, or rv32emu --profile's, minus this is an
     // address in user/c64.elf (emu/tools/emu-profile).
     Line().s("c64: image at ").x(u32(uintptr_t(__image_start))).out();

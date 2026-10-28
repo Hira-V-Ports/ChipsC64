@@ -216,12 +216,14 @@ waiting: `READY.` at the start of a screen line, an empty keyboard buffer
 display frames, it's loaded anyway. A program at `$0801` gets `RUN` typed into
 the keyboard buffer. For one elsewhere, its `SYS` address is printed.
 
-**The keyboard** sends characters, as chips's keyboard matrix expects: a
-layout's symbols land where the C64 has them, and letters are swapped in case
-(unshifted keys type the C64's capitals). A release goes to the key its press
-went to, since releases carry no character. The special keys are listed at the
-top of `c64.cpp`. F9 turns on the keyboard joystick (arrows, with Space, Right
-Ctrl or Right Alt as fire) in the port the `joystick` setting names.
+**The keyboard** is the C64s' own, shared with Frodo C64 (`software/apps/common/c64keyboard.hpp`;
+docs/Gamepads.md, "The C64s"): by characters (the default: a layout's symbols land where the C64
+has them, letters swapped in case) or, with `keyboard = positions`, by position. Its keys go to
+chips's keyboard as the matrix's own 64 (registered by the frontend as 0x80 + row × 8 + column).
+A release goes to the key its press went to. The C64's own keys (RUN/STOP, RESTORE, C=, CTRL,
+F1–F8, CLR/HOME, pound, the arrows) and both joysticks are game controls, edited with Ctrl+F2;
+their defaults are listed at the top of `c64.cpp`. (The F9 keyboard joystick and the `joystick`
+setting gave way to them, 2026-10-28.)
 
 ## Speed
 
