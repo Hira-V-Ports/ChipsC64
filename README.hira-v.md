@@ -1,14 +1,14 @@
 # A Commodore 64 on Hira-V
 
-`C64.app`: a PAL Commodore 64 in a window. floooh's chips emulators, with a
+`ChipsC64.app` ("Chips C64"; `C64.app` until 2026-10-28): a PAL Commodore 64 in a window. floooh's chips emulators, with a
 Hira-V frontend, ported the way `docs/QuickNES_Porting.md` describes. It is the
 cycle-accurate alternative to `FrodoC64.app`, meant for faster hardware such as
 the Blackhole; on the Tang, Frodo is the everyday C64.
 
 ```
-C64                        BASIC's READY prompt
-C64 GAME.prg               the program loaded once BASIC is up, and RUN if it is BASIC
-launch C64 GAME.prg
+ChipsC64                   BASIC's READY prompt
+ChipsC64 GAME.prg          the program loaded once BASIC is up, and RUN if it is BASIC
+launch ChipsC64 GAME.prg
 ```
 
 **Status.** Built for both machines (`DYN_APPS` in `software/Makefile`), and tested
@@ -159,10 +159,10 @@ matters: the calls' entries and exits were a fifth of their profile.
 | `host/c64host.c` | The same core on the host, run as the app runs it: the reference. |
 | `roms/` | Your ROMs and programs for testing (make it yourself). Ignored by git; never commit them. |
 
-Built by `software/Makefile` (`C64`): the core into
+Built by `software/Makefile` (`ChipsC64`): the core into
 `software/build_out/<config>/ports/ChipsC64/libc64.a`, the app as a dynamic program (the 6502's opcode switch is a jump table, and
 the chips are wired by function pointers). Its base settings are
-`software/disk/config/C64/app.base.cfg`; the test program generator is
+`software/disk/config/ChipsC64/app.base.cfg`; the test program generator is
 `emu/tests/c64_prg.py`.
 
 ## The ROMs

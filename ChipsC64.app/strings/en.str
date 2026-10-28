@@ -1,0 +1,4 @@
+# ChipsC64.app's words, in English. The window shows only the machine's screen; its
+# title is the program's name.
+info.name        = Chips C64
+info.description = A Commodore 64, floooh's chips emulator: ChipsC64.app GAME.prg.

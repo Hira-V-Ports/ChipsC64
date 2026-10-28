@@ -1,8 +1,8 @@
-// c64 -- C64.app: a Commodore 64 (PAL) in a window.
+// c64 -- ChipsC64.app ("Chips C64"): a Commodore 64 (PAL) in a window.
 //
-//   C64                       BASIC's READY prompt
-//   C64 GAME.prg              the program loaded, and RUN if it is BASIC
-//   launch C64 GAME.prg       (the terminal: a word that is a program runs it)
+//   ChipsC64                  BASIC's READY prompt
+//   ChipsC64 GAME.prg         the program loaded, and RUN if it is BASIC
+//   launch ChipsC64 GAME.prg  (the terminal: a word that is a program runs it)
 //   ... --1x .. --4x           the picture 1 to 4 times as big (2x if not given),
 //                                cut to what the screen holds
 //   ... --no-border            the VIC's 320 x 200 screen alone, its border cropped
@@ -22,7 +22,7 @@
 // names they are looked for under). The MEGA65 project's Open ROMs, free, boot
 // too -- a BASIC still missing pieces, but enough to see the machine run.
 //
-// THE SETTINGS, /sd/config/C64/app.cfg over app.base.cfg (ucfg):
+// THE SETTINGS, /sd/config/ChipsC64/app.cfg over app.base.cfg (ucfg):
 //
 //   roms = /sd/data/roms/c64/   where the three ROMs are; one line a folder, in order
 //   prg = /sd/data/assets/c64/  where a bare program name is looked for; likewise
@@ -440,7 +440,7 @@ void join(char* d, u32 cap, const char* dir, const char* name, const char* ext =
     cat(d + u::strlen(d), cap - u::strlen(d), ext);
 }
 
-ucfg::Cfg g_config;                         // /sd/config/C64/app[.base].cfg
+ucfg::Cfg g_config;                         // /sd/config/ChipsC64/app[.base].cfg
 
 // Each of the settings' `key` folders in turn -- with none (a card the base
 // settings have not reached), `deflt`'s two -- until `look` finds something.
@@ -569,8 +569,8 @@ int umain(const Args& args) {
     // address in user/c64.elf (emu/tools/emu-profile).
     Line().s("c64: image at ").x(u32(uintptr_t(__image_start))).out();
 
-    // The title: the program's name without its folder or ".prg"; else "C64".
-    char title[usys::kTitleMax] = "C64";
+    // The title: the program's name without its folder or ".prg"; else "Chips C64".
+    char title[usys::kTitleMax] = "Chips C64";
     if (arg[0]) {
         const char* name = path;
         for (const char* s = path; *s; ++s) if (*s == '/') name = s + 1;
