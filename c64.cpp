@@ -30,7 +30,7 @@
 //                               the C64 gets) or positions (the C64's key where the PC's is)
 //
 // THE CLOCK. A display frame (60 Hz) is exactly 16400 machine ticks, which make
-// exactly 800 samples -- what the audio service takes a display frame -- so the
+// exactly 800 samples -- what the Audio Service takes a display frame -- so the
 // sound and the picture never drift (hirav/core.h). The machine runs 0.127%
 // slow for it. The window asks for WM_EV_FRAME, one a display frame, and runs
 // that frame's ticks: the display is the clock, as in QuickNES.app.

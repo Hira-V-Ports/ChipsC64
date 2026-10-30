@@ -185,7 +185,7 @@ no `GET`, for a start. Games want Commodore's.
 **The clock.** The SID makes a sample every 328/16 = 20.5 ticks at 48 kHz. Its
 sample period is `985248 * 16 / 48000` truncated, so 328 rather than 328.416.
 Exactly 16,400 ticks therefore make exactly 800 samples, which is what the
-audio service takes each 60 Hz display frame. One display frame is 16,400
+Audio Service takes each 60 Hz display frame. One display frame is 16,400
 ticks: the machine runs at 984,000 Hz instead of 985,248, which is 0.127% slow
 and about two cents flat, and sound and picture never drift. The host
 reference makes exactly 800 samples a frame, and a 440 Hz tone (frequency
@@ -265,7 +265,7 @@ NES.
   palette, several layers per row with alpha-0 transparency, and a row's own
   palette per command. But an app can't reach it. The window manager gives a
   window one canvas and one palette and makes the commands itself
-  (`software/system/kernel/wm_service.hpp`, `kRowCmds`). Using it would need a new interface,
+  (`software/system/kernel/wm_svc.hpp`, `kRowCmds`). Using it would need a new interface,
   for example app-supplied per-row layers. Sprite collisions would still need
   the CPU to evaluate the pixels.
 
