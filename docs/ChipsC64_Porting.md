@@ -20,7 +20,7 @@ items in §10.
 
 This is the record of what we found: what the platform needed, how a
 cycle-exact emulator was made to fit, how each change was proved exact, and
-the rules worth keeping. `docs/QuickNES_Porting.md` is the companion; where its
+the rules worth keeping. `software/ports/QuickNES/docs/QuickNES_Porting.md` is the companion; where its
 lessons applied unchanged, this says so rather than repeating them.
 
 ---
@@ -300,7 +300,7 @@ The C64 work was the first done entirely on Linux. What that needed:
 - **Ticks with a sprite on** still take upstream's per-pixel VIC path.
 - **The glue**: address decoding and the 64-bit pin copies, a few percent.
 - **No drive.** chips's 1541 isn't finished, so programs come in as `.prg`.
-  FrodoC64.app (`software/ports/FrodoC64/`, `docs/FrodoC64_Porting.md`) has a 1541
+  FrodoC64.app (`software/ports/FrodoC64/`, `software/ports/FrodoC64/docs/FrodoC64_Porting.md`) has a 1541
   for `.d64`.
 - **Commodore's ROMs untested here.** Everything in this doc ran on Open ROMs.
   A Commodore set was staged for FrodoC64 on 2026-10-18 (same `roms` folder,

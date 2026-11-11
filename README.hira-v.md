@@ -1,7 +1,7 @@
 # A Commodore 64 on Hira-V
 
 `ChipsC64.app` ("Chips C64"; `C64.app` until 2026-10-28): a PAL Commodore 64 in a window. floooh's chips emulators, with a
-Hira-V frontend, ported the way `docs/QuickNES_Porting.md` describes. It is the
+Hira-V frontend, ported the way `software/ports/QuickNES/docs/QuickNES_Porting.md` describes. It is the
 cycle-accurate alternative to `FrodoC64.app`, meant for faster hardware such as
 the Blackhole; on the Tang, Frodo is the everyday C64.
 
@@ -252,7 +252,7 @@ from:
 (P-extension) has nothing to do here. What's left is per-tick state machines
 (the CIAs' pipelines and timers, the VIC's bit-serial shifter) and the
 6502's opcode switch: no packed arithmetic, which is what the P-extension
-speeds up. `docs/QuickNES_Porting.md` §9 came to the same conclusion for the
+speeds up. `software/ports/QuickNES/docs/QuickNES_Porting.md` §9 came to the same conclusion for the
 NES.
 
 **Next, if the board needs more margin:**
