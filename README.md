@@ -3,7 +3,7 @@
 `ChipsC64.app` ("Chips C64"): a PAL Commodore 64, floooh's cycle-accurate chips emulators with a
 Hira-V frontend — the alternative to Frodo C64 for faster hardware (the Blackhole). How it was
 ported, its speed and internals: [README.hira-v.md](README.hira-v.md),
-[docs/ChipsC64_Porting.md](../../../docs/ChipsC64_Porting.md). Source: `c64.cpp` (the frontend),
+[docs/ChipsC64_Porting.md](docs/ChipsC64_Porting.md). Source: `c64.cpp` (the frontend),
 `hirav/core.c` (the core's build), `chips/` (upstream).
 
 ```
