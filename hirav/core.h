@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
 #pragma once
 // core.h -- the C64 core as the frontend sees it (Hira-V; not part of chips):
 // upstream's c64.h interface, and the two things hirav/core.c adds.

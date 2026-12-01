@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
 // c64host.c -- the C64 core (ChipsC64/chips/, hirav/core.c) on the host, run
 // as the app runs it (Hira-V; not part of chips): 16400 ticks a display frame,
 // sound at 48 kHz, a picture whenever the VIC's beam goes back to the top. The

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
 // core.c -- floooh's chips C64 (ChipsC64/chips/), built once, with what the
 // frontend needs that upstream does not give (Hira-V; not part of chips).
 //

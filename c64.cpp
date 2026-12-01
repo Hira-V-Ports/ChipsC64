@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
 // c64 -- ChipsC64.app ("Chips C64"): a Commodore 64 (PAL) in a window.
 //
 //   ChipsC64                  BASIC's READY prompt

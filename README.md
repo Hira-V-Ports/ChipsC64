@@ -17,8 +17,8 @@ Hira-V as an app bundle. Hira-V's `software/ports/README.md` describes them all.
 
 ## Licence
 
-zlib: [LICENCE.txt](LICENCE.txt) has the full text (upstream's, also kept as
-[chips/LICENSE](chips/LICENSE)) and notes on the parts. Hira-V's own files here (below) have no licence stated yet: Hira-V itself names none (see LICENCE.txt).
+zlib: [LICENSE.txt](LICENSE.txt) has the full text (upstream's, also kept as
+[chips/LICENSE](chips/LICENSE)) and notes on the parts. Hira-V's own files here (the table below) are under the Mozilla Public License 2.0 (MPL-2.0), as is the Hira-V SDK the port builds against; each of their source files carries MPL-2.0's notice, and the MPL-2.0 text is at the end of LICENSE.txt.
 
 ## What Hira-V changed and added
 
