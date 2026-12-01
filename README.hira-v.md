@@ -11,8 +11,8 @@ ChipsC64 GAME.prg          the program loaded once BASIC is up, and RUN if it is
 launch ChipsC64 GAME.prg
 ```
 
-**Status.** Built for both machines (`DYN_APPS` in `software/Makefile`), and tested
-working on both (2026-10-26).
+**Status.** Built for every machine (`DYN_APPS` in `software/Makefile`), and tested
+working on the Tang and the Blackhole (2026-10-26).
 - **The Tang** (A25, RV32): real time in the emulator, with a margin. It boots,
   loads and runs programs, and draws and plays correctly. A display frame's
   emulation takes 8.2 to 9.9 ms of the 16.7 ms it has (49% to 59% of the
