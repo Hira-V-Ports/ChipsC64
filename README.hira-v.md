@@ -170,8 +170,8 @@ the chips are wired by function pointers). Its base settings are
 A C64 needs its BASIC (8 KiB), KERNAL (8 KiB) and character (4 KiB) ROMs.
 Commodore's are not free to redistribute, so none ship with the app. It looks
 for them in each `roms` folder of its settings (`/net/data/roms/c64/`, then
-`/sd/data/roms/c64/`; programs in `/net/data/assets/c64/`, then
-`/sd/data/assets/c64/`), under the names in `hirav/roms.h`: `basic`, `kernal`,
+`/local/disks/sys/data/roms/c64/`; programs in `/net/data/assets/c64/`, then
+`/local/disks/sys/data/assets/c64/`), under the names in `hirav/roms.h`: `basic`, `kernal`,
 `chargen`, with `.bin` or `.rom`, VICE's dump names, or the names of the MEGA65
 project's free [Open ROMs](https://github.com/MEGA65/open-roms)
 (`basic_generic.rom`, `kernal_generic.rom`, `chargen_openroms.rom`).

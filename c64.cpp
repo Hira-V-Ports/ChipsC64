@@ -26,12 +26,14 @@
 // names they are looked for under). The MEGA65 project's Open ROMs, free, boot
 // too -- a BASIC still missing pieces, but enough to see the machine run.
 //
-// THE SETTINGS, /sd/config/ChipsC64/app.cfg over app.base.cfg (ucfg):
+// THE SETTINGS, /local/disks/sys/config/ChipsC64/app.cfg over app.base.cfg (ucfg):
 //
-//   roms = /sd/data/roms/c64/   where the three ROMs are; one line a folder, in order
-//   prg = /sd/data/assets/c64/  where a bare program name is looked for; likewise
-//   keyboard = characters       how the PC's keys type: characters (what a key types is what
-//                               the C64 gets) or positions (the C64's key where the PC's is)
+//   roms = /local/disks/sys/data/roms/c64/   where the three ROMs are; one line a folder, in order
+//                                            unset: roms/c64/ in each data folder (SYS_DIR)
+//   prg = /local/disks/sys/data/assets/c64/  where a bare program name is looked for; likewise
+//                                            unset: assets/c64/ in each data folder (SYS_DIR)
+//   keyboard = characters                    how the PC's keys type: characters (what a key types is what
+//                                            the C64 gets) or positions (the C64's key where the PC's is)
 //
 // THE CLOCK. A display frame (60 Hz) is exactly 16400 machine ticks, which make
 // exactly 800 samples -- what the Audio Service takes a display frame -- so the
@@ -58,7 +60,7 @@
 // THE C64'S OWN KEYS AND ITS JOYSTICKS are game controls (lib/libu/upadmap.hpp; docs/Gamepads.md
 // "The C64s"): RUN/STOP, RESTORE, C=, CTRL, F1..F8, CLR/HOME, the pound, the arrows <- and ^, and
 // both joysticks, each bound to keys and/or a game controller's controls, in
-// /sd/config/ChipsC64/controls.cfg over controls.base.cfg (Esc, Page Up, the Alts, Tab and Left Ctrl, F1..F8,
+// /local/disks/sys/config/ChipsC64/controls.cfg over controls.base.cfg (Esc, Page Up, the Alts, Tab and Left Ctrl, F1..F8,
 // Home, End, `, Page Down; joystick 2 on the keypad). Ctrl+F2 opens the system's dialog for them.
 // A key bound to one is the function's, not typed. And the app's own:
 //
@@ -405,18 +407,12 @@ void join(char* d, u32 cap, const char* dir, const char* name, const char* ext =
     cat(d + u::strlen(d), cap - u::strlen(d), ext);
 }
 
-ucfg::Cfg g_config;                         // /sd/config/ChipsC64/app[.base].cfg
-
-// Each of the settings' `key` folders in turn -- with none (a card the base
-// settings have not reached), `deflt`'s two -- until `look` finds something.
-template <class F> void each_folder(const char* key, const char* d1, const char* d2, F&& look) {
-    if (g_config.each(key, [&](const char* dir, u32) { look(dir); }) == 0) { look(d1); look(d2); }
-}
+ucfg::Cfg g_config;                         // config/ChipsC64/app[.base].cfg
 
 // One of the three ROMs: the first of `names` of `size` bytes in a `roms` folder.
 u8* load_rom(const char* const* names, u32 size, const char* what) {
     u8* found = nullptr;
-    each_folder("roms", "/net/data/roms/c64/", "/sd/data/roms/c64/", [&](const char* dir) {
+    ucfg::each_folder(g_config, "roms", usys::DIR_DATA, "roms/c64/", [&](const char* dir) {
         for (const char* const* n = names; *n && !found; ++n) {
             char path[kPath];
             join(path, kPath, dir, *n);
@@ -435,7 +431,7 @@ u8* load_rom(const char* const* names, u32 size, const char* what) {
 u8* load_prg(const char* arg, char* path, u32* size) {
     if (has_slash(arg)) { cat(path, kPath, arg); return slurp(path, size); }
     u8* found = nullptr;
-    each_folder("prg", "/net/data/assets/c64/", "/sd/data/assets/c64/", [&](const char* dir) {
+    ucfg::each_folder(g_config, "prg", usys::DIR_DATA, "assets/c64/", [&](const char* dir) {
         if (found) return;
         join(path, kPath, dir, arg);
         found = slurp(path, size);
@@ -526,11 +522,10 @@ int umain(const Args& args) {
     for (int m = 0; m < 64; ++m) kbd_register_key(&g_c64->kbd, kRawKey + m, m & 7, m >> 3, 0);
     {
         // The game controls: controls.cfg beside the settings, over its base (upadmap).
-        static char name[96], cpath[kPath];
+        static char cpath[kPath];
         static const char* names[c64kbd::kFunctionCount];
         for (u32 f = 0; f < c64kbd::kFunctionCount; ++f) names[f] = c64kbd::kFunctions[f].name;
-        ucfg::app_name(args, name, sizeof name);
-        cat(cpath, kPath, "/sd/config/", name, "/controls.cfg");
+        if (!u::dir_path(usys::DIR_CONFIG, usys::DIR_APP | usys::DIR_WRITE, "controls.cfg", cpath, kPath)) cpath[0] = 0;
         g_controls = new upadmap::Input();
         g_controls->begin(cpath, names, c64kbd::kFunctionCount, 1);
         if (!g_controls->load()) Line().s("c64: controls: neither ").s(cpath).s(" nor its .base.cfg").out();

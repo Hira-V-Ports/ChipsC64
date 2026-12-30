@@ -64,10 +64,10 @@ READY (2026-10-23). See [README.hira-v.md](README.hira-v.md), "Status".
 
 A C64's BASIC (8 KiB), KERNAL (8 KiB) and character (4 KiB) ROMs. Commodore's are not free to
 redistribute, and none are in this repository (`.gitignore` keeps out `roms/` and `*.prg`). They
-are looked for in the settings' `roms` folders, `/net/data/roms/c64/` then `/sd/data/roms/c64/`,
+are looked for in the settings' `roms` folders, `/net/data/roms/c64/` then `/local/disks/sys/data/roms/c64/`,
 under the names in `hirav/roms.h` (`basic`, `kernal`, `chargen` with `.bin` or `.rom`, VICE's names,
 or the MEGA65 project's free [Open ROMs](https://github.com/MEGA65/open-roms)). Programs (`.prg`)
-in `/net/data/assets/c64/`, then `/sd/data/assets/c64/`.
+in `/net/data/assets/c64/`, then `/local/disks/sys/data/assets/c64/`.
 
 ROMs, disk images and game data are never committed to this repository.
 
@@ -90,7 +90,7 @@ ChipsC64 --3x GAME.prg      the picture 1 to 4 times as big (--1x .. --4x); --no
 
 ### Settings
 
-`/sd/config/ChipsC64/app.cfg` over `app.base.cfg`: `roms` (folders the BASIC, KERNAL and
+`/local/disks/sys/config/ChipsC64/app.cfg` over `app.base.cfg`: `roms` (folders the BASIC, KERNAL and
 character ROMs are looked for in), `prg` (folders a bare program name is looked for in),
 `keyboard` (`characters` or `positions`, below).
 
@@ -114,7 +114,7 @@ Either way: Return, Space, Backspace (DEL; Shift: INST), Insert (INST), Delete (
 ### The controls
 
 The C64's own keys and both joysticks are game controls (Hira-V's docs/Gamepads.md, "The C64s"), each
-bound to keys and/or a game controller's controls, in `/sd/config/ChipsC64/controls.cfg` over
+bound to keys and/or a game controller's controls, in `/local/disks/sys/config/ChipsC64/controls.cfg` over
 `controls.base.cfg`. **Ctrl+F2** opens the Controls dialog. A key bound to a function is the
 function's, not typed; the PC's Shift held goes with a function's key (Shift+RUN/STOP is RUN).
 
